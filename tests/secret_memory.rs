@@ -142,15 +142,19 @@ fn the_work_area_lies_on_pages_of_its_own() {
     #[cfg(target_os = "linux")]
     let before = linux::mappings();
     let engine = NativeArgon2::new(AREA_KIB).unwrap();
-    // Unix locks the area when RLIMIT_MEMLOCK holds all of its pages; Windows once the working set
-    // grew by its size, which the process of a user may ask for.
+    // Unix locks the area when RLIMIT_MEMLOCK holds all of its pages, and then each thread's stack
+    // of 512 KiB while it holds that too: the engine is locked when the limit holds all of them.
+    // Windows locks the area once the working set grew by its size, which the process of a user
+    // may ask for, but its threads have ordinary stacks.
     #[cfg(unix)]
-    let lockable = lock_limit() >= u64::try_from(bytes).unwrap();
+    let area = u64::try_from(bytes).unwrap();
+    #[cfg(unix)]
+    let lockable = lock_limit() >= area + 4 * (512 << 10);
     #[cfg(not(unix))]
-    let lockable = true;
+    let lockable = false;
     assert_eq!(engine.is_locked(), lockable);
     #[cfg(target_os = "linux")]
-    linux::work_area_is_marked(&before, bytes, engine.is_locked());
+    linux::work_area_is_marked(&before, bytes, lock_limit() >= area);
 }
 
 fn six_hundred_secrets_made_one_after_another_report_their_core_dump_exclusion() {
@@ -189,7 +193,7 @@ mod linux {
     use std::process::Command;
 
     use mhfe_core::protect::Secret;
-    use mhfe_core::{Error, Phrase, wallet_check::Seed};
+    use mhfe_core::{Argon2Engine, Error, Phrase, wallet_check::Seed};
 
     /// The variable that starts this program as the child of the lock-limit test.
     pub(super) const ROLE: &str = "MHFE_CORE_TEST_LOCK_LIMITS";
@@ -398,6 +402,26 @@ mod linux {
                 "{pages} pages"
             );
         }
+        // At a limit of 0 the threads' stacks are not locked, and the engine still gives its tag
+        // on stacks kept out of core dumps and child processes.
+        let mut engine = mhfe_core::NativeArgon2::new(64).unwrap();
+        let mut key = [0; 32];
+        engine
+            .argon2id(
+                b"public test password",
+                b"0123456789abcdef",
+                64,
+                3,
+                &mut key,
+            )
+            .unwrap();
+        assert_eq!(
+            key,
+            *b"\x7f\x73\xef\xe0\x6a\xd3\x13\xd2\xfc\x8e\x9b\x74\x05\xe7\x9d\x9a\
+               \xfc\x5e\x9c\xed\x56\x47\x13\x6b\x46\x75\xd1\xdf\x18\x1b\xc3\xfe"
+        );
+        assert!(!engine.is_locked());
+        assert!(engine.is_out_of_dumps() && engine.is_out_of_children());
     }
 }
 

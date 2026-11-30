@@ -24,9 +24,10 @@ ordinary memory: `tests/secret_memory.rs` counts the heap allocations while this
 none. Its pages, and those of a second `Secret` where combining marks need reordering, are asked of
 the system before a byte is written; where the system gives none, the call returns
 `Error::OutOfMemory` and the program goes on. Each typed word is read into an 8-byte buffer on the
-stack, which is wiped afterwards, and a longer word is refused without being copied. Repair words
-are computed on the stack too, in arrays wiped after use, and reed-solomon-core 0.3.0 wipes the
-values of its own arithmetic where it makes them.
+stack, which is wiped afterwards, and a longer word is refused without being copied. The word
+numbers of a repair or a card, and what is computed from them, lie in secret-protection-core's
+`SecretVec`s, pages of their own as a `Secret`'s are, wiped when they are dropped, and
+reed-solomon-core 0.3.0 wipes the values of its own arithmetic where it makes them.
 
 The `blake2`, `hmac` and `sha2` libraries wipe their internal state when they finish. The `bip39`
 library does not: when it reads or writes a phrase or computes a seed, its intermediate values stay
@@ -51,12 +52,24 @@ therefore overwrites 128 KiB of its stack, and the thread that held H0 starts ab
 the hash. A test on Linux shows that no block of a call stays on those stacks. Measured on x86-64,
 the code writes about 11 KiB deep in a release build and 89 KiB in an unoptimized one.
 
+On Unix each of these threads runs on a stack of secret-protection-core's
+(`run_on_protected_stack`): 512 KiB of pages of its own, asked to be locked, out of core dumps and
+out of child processes, and wiped when the thread ends with the engine. Four of them lock 2 MiB,
+within Linux's default limit of 8 MiB. A stack the system protects less, as under a lower lock
+limit, still runs its lane, and `NativeArgon2::is_locked`, `is_out_of_dumps` and
+`is_out_of_children` answer for the work area and the stacks together. Apple's systems leave no
+single pages out of core dumps, so there only the process's isolation keeps the stacks out of a
+dump. No process may `fork` while an engine lives. Windows has no such stack: its threads run on
+ordinary stacks, which can reach the page file and an error report, so `is_locked` and
+`is_out_of_dumps` are false there. A test on Linux reads the stack of each thread in
+`/proc/self/smaps`.
+
 The Argon2id work area, 2 GiB or more, lies on pages of its own. They are left out of core dumps on
 Linux, Android and Windows, and out of a child process on Linux, Android, macOS and iOS. Windows
 gives a process 512 such exclusions of less than 4 GiB each, which every live `Secret` shares, so
 there the area is left out only as far as they reach: never whole at memory levels 20 and 21, and at
 lower levels not once live `Secret`s have taken the entries it needs.
-`NativeArgon2::is_out_of_dumps` says whether all of it is. The engine wipes the area after every
+`NativeArgon2::is_out_of_dumps` says whether all of it is, and the threads' stacks too. The engine wipes the area after every
 call, whether the call succeeded or not. The area is locked only where the system lets all of it be
 locked: on Unix when `RLIMIT_MEMLOCK` holds it, 8 MiB by default on Linux since 5.16, and on Windows
 when `VirtualLock` takes it after the working set was asked to grow by its size.

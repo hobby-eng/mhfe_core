@@ -13,7 +13,8 @@
 //! [`password_check`], a password of EFF words with a check word.
 //!
 //! Native builds compute Argon2id with RustCrypto's `argon2` on four threads of their own,
-//! `NativeArgon2`, at every memory level from 0 to 21, and only on 64-bit targets. A WebAssembly
+//! `NativeArgon2`, at every memory level from 0 to 21, and only on 64-bit targets; on Unix the
+//! threads run on protected stacks of secret-protection-core's. A WebAssembly
 //! build has no engine of its own: the host implements [`Argon2Engine`] and refuses the levels it
 //! cannot reach when it is made, as a 32-bit WebAssembly host does above level 0.
 //!

@@ -74,7 +74,7 @@ computation starts.
 
 ```toml
 [dependencies]
-mhfe-core = "0.3"
+mhfe-core = "0.4"
 ```
 
 The line above names the latest release; the changelog lists what the repository has added since.

@@ -2,17 +2,17 @@
 //! whose 2,048 elements are the word numbers of the BIP39 list, with the first root alpha and a
 //! step of 1, so that g(x) = (x + alpha)(x + alpha^2)...(x + alpha^k).
 //!
-//! The word numbers, and the values this crate computes from them, are held in fixed arrays on the
-//! stack, never on the heap, each wiped when it goes out of use, as the clearing of the stack
-//! stops short of a small stack's end; reed-solomon-core wipes the values of its own arithmetic.
-//! The profile's public functions but `Repaired::changes` also clear the stack after them
-//! (`stack::cleared`), and the calls of reed-solomon-core clear it too, through the same
-//! secret-protection-core, and wipe their working room.
+//! The word numbers, and the values this crate computes from them, the working room of a repair
+//! included, are held in secret-protection-core's `SecretVec`s: pages of their own, locked, out
+//! of core dumps and out of child processes where the system allows, not in arrays on the stack
+//! or the heap, each wiped when it is dropped; reed-solomon-core wipes the values of its own
+//! arithmetic. What single values leave in frames is cleared with the stack: the profile's public
+//! functions but `Repaired::changes` clear it after them (`stack::cleared`), and the calls of
+//! reed-solomon-core clear it too, through the same secret-protection-core.
 
 use reed_solomon_core::{CyclicWords, Field};
-use zeroize::Zeroizing;
 
-use super::Card;
+use super::{Card, zeros};
 use crate::packing::STATE_WORDS;
 
 /// The most repair words a card has.
@@ -52,24 +52,25 @@ fn with_code<T>(data: usize, parity: usize, work: impl FnOnce(&CyclicWords<'_>) 
     reason = "word numbers are below 2,048, elements of GF(2^11), and the counts are the code's"
 )]
 pub(super) fn parity(data: &[u16], parity: &mut [u16]) {
-    let mut sources = Zeroizing::new([[0u8; 2]; MAX_SYMBOLS]);
-    for (bytes, symbol) in sources.iter_mut().zip(data) {
+    let mut symbols = zeros::<[u8; 2]>(data.len());
+    for (bytes, symbol) in symbols.iter_mut().zip(data) {
         *bytes = symbol.to_be_bytes();
     }
-    let mut outputs = Zeroizing::new([[0u8; 2]; MAX_PARITY]);
-    let mut remainder = [0u16; MAX_PARITY];
     let k = parity.len();
+    let mut written = zeros::<[u8; 2]>(k);
+    let mut remainder = zeros(k);
     with_code(data.len(), k, |code| {
-        let sources = sources.each_ref().map(|bytes| bytes.as_slice());
-        let mut outputs = outputs.each_mut().map(|bytes| bytes.as_mut_slice());
-        code.encode(
-            &sources[..data.len()],
-            &mut outputs[..k],
-            &mut remainder[..k],
-        )
+        // Where the bytes lie, not the bytes: views of the pages above.
+        let mut views = symbols.iter().map(<[u8; 2]>::as_slice);
+        let sources: [&[u8]; MAX_SYMBOLS] =
+            std::array::from_fn(|_| views.next().unwrap_or_default());
+        let mut views = written.iter_mut().map(<[u8; 2]>::as_mut_slice);
+        let mut outputs: [&mut [u8]; MAX_PARITY] =
+            std::array::from_fn(|_| views.next().unwrap_or_default());
+        code.encode(&sources[..data.len()], &mut outputs[..k], &mut remainder)
     })
     .expect("a card's data is a word of the code");
-    for (symbol, bytes) in parity.iter_mut().zip(outputs.iter()) {
+    for (symbol, bytes) in parity.iter_mut().zip(written.iter()) {
         *symbol = u16::from_be_bytes(*bytes);
     }
 }
@@ -88,7 +89,7 @@ pub(super) fn repair(
     corrected: &mut [u16],
 ) -> bool {
     corrected.copy_from_slice(received);
-    let mut room = [0u16; ROOM];
+    let mut room = zeros(ROOM);
     with_code(received.len() - k, k, |code| {
         code.correct_word(corrected, unreadable, &mut room)
     })

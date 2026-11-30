@@ -29,6 +29,18 @@ Same specification 0.7.0, same containers, readings, repair words and check word
   time as its own loop did, and refuses a call that asks for more memory than it reserved before
   it lends the area for writing, so that an area no call has used is not made resident to be
   wiped.
+- On Unix the engine's four threads run on secret-protection-core's protected stacks of 512 KiB:
+  locked where the lock limit holds them, out of core dumps (not on Apple's systems) and out of
+  child processes, and wiped when the engine ends. Before, they ran on ordinary stacks of 2 MiB,
+  where H0 and the blocks of the compression could reach swap or a core dump while Argon2 ran.
+  `NativeArgon2::is_locked` and `is_out_of_dumps` now answer for the stacks too, and the new
+  `is_out_of_children` for the area and the stacks. Windows has no protected stack, so its threads
+  keep ordinary ones and `is_locked` and `is_out_of_dumps` are false there. No process may `fork`
+  while an engine lives.
+- A repair and a card keep the word numbers, and what they compute from them, in
+  secret-protection-core's `SecretVec`s instead of arrays on the stack: pages of their own,
+  locked, out of core dumps and out of child processes where the system allows, wiped when they
+  are dropped.
 - From secret-protection-core 0.3.1: a `Secret` never written to is given back untouched, so a
   buffer refused or left unused is not made resident to be wiped; on Linux up to 4,096 secrets of
   the process lie in the kernel's secret memory at a time, beyond them ordinary pages; on Windows
@@ -40,6 +52,10 @@ Same specification 0.7.0, same containers, readings, repair words and check word
   to 16 MiB above what it uses, a passphrase of 64 MiB and one of 10 MiB of combining marks out of
   order, whose second buffer does not fit: each call returns `Error::OutOfMemory`, and a short
   passphrase still gives its seed.
+- A unit test reads the stack of each of the engine's threads in `/proc/self/smaps`: out of core
+  dumps and child processes, and locked where the engine says so. The child process of the
+  lock-limit test runs the engine at a limit of 0, where its stacks are not locked and it still
+  gives the right tag.
 
 ## 0.3.0 (2026-11-26)
 

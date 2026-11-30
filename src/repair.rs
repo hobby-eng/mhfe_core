@@ -30,12 +30,12 @@ mod code;
 
 use std::fmt;
 
-use zeroize::Zeroizing;
+use secret_protection_core::SecretVec;
+use zeroize::Zeroize;
 
 use crate::phrase::{self, WORD_COUNTS};
 use crate::protect::Secret;
 use crate::{Phrase, stack};
-use code::{MAX_PARITY, MAX_SYMBOLS};
 
 /// Stands, in what a [`Repaired`] records as read, for a token that is no word: no word number
 /// reaches it.
@@ -61,14 +61,13 @@ impl Card {
             if !Self::SIZES.contains(&words) {
                 return Err(Error::CardWordCount { words });
             }
-            let mut data = Zeroizing::new([0u16; MAX_SYMBOLS]);
+            let mut data = zeros(container.words());
             for (symbol, number) in data.iter_mut().zip(container.mnemonic().word_indices()) {
                 // A word number, below 2,048.
                 *symbol = number as u16;
             }
-            let mut parity = Zeroizing::new([0u16; MAX_PARITY]);
-            let parity = &mut parity[..words];
-            code::parity(&data[..container.words()], parity);
+            let mut parity = zeros(words);
+            code::parity(&data, &mut parity);
             let list = parity.iter().map(|&number| phrase::word(number));
             Ok(Self {
                 text: phrase::text_of(words, list),
@@ -127,8 +126,9 @@ impl Repaired {
                 return Err(Error::CardWordCount { words: card_words });
             }
             let tokens = written.split_whitespace().chain(card.split_whitespace());
-            let mut received = Zeroizing::new([0u16; MAX_SYMBOLS]);
-            let mut unreadable = Zeroizing::new([0usize; MAX_SYMBOLS]);
+            let symbols = words + card_words;
+            let mut received = zeros(symbols);
+            let mut unreadable = zeros(symbols);
             let mut erased = 0;
             for (position, token) in tokens.enumerate() {
                 match phrase::number_of(token) {
@@ -139,11 +139,9 @@ impl Repaired {
                     }
                 }
             }
-            let symbols = words + card_words;
-            let (received, unreadable) = (&received[..symbols], &unreadable[..erased]);
-            let mut corrected = Zeroizing::new([0u16; MAX_SYMBOLS]);
-            let corrected = &mut corrected[..symbols];
-            if !code::repair(received, unreadable, card_words, corrected) {
+            let unreadable = &unreadable[..erased];
+            let mut corrected = zeros(symbols);
+            if !code::repair(&received, unreadable, card_words, &mut corrected) {
                 return Err(Error::NotPossible);
             }
             // Damage beyond the code's bound can end in another codeword; the container's BIP39
@@ -231,6 +229,22 @@ impl fmt::Debug for Change {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Change(hidden)")
     }
+}
+
+/// `len` zeros in pages of their own, locked, out of core dumps and out of child processes where the
+/// system allows, for word numbers and what is computed from them, wiped when they are dropped.
+#[expect(
+    clippy::expect_used,
+    reason = "the values pushed are as many as the room"
+)]
+fn zeros<T: Zeroize + Default>(len: usize) -> SecretVec<T> {
+    let mut values = SecretVec::with_capacity(len);
+    for _ in 0..len {
+        values
+            .push(T::default())
+            .expect("a vector of room for len values takes len values");
+    }
+    values
 }
 
 /// Why a card or a repair was refused.
