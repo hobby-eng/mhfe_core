@@ -39,7 +39,7 @@ Current evidence from [AUD-011](AUD-011-2026-11-26.md). Earlier reports preserve
 | Finding ID | Status | Fix commit | Verification commit | Evidence |
 | --- | --- | --- | --- | --- |
 | AUD-006-SEC001 | verified | `32651c2` | `aeefbdf` | Local repair arrays and protection storage are explicitly wiped. Native and bare-WASM tests pass, with the separate RSC copy retained as AUD-007-SEC002. |
-| AUD-006-API001 | open | `32651c2` | `aeefbdf` | The size refusal and documentation hold. Representable allocation refusal still terminates in SPC 0.2.0. |
+| AUD-006-API001 | fixed | `32651c2`, `effa2e1` | — | The size refusal and documentation hold (`32651c2`). On secret-protection-core 0.3.1 the NFKD asks for both of its Secrets with `try_zeroed` before writing, and `Password::new` and `Seed::derive` return `Error::OutOfMemory`; `tests/secret_memory.rs` runs both refusals under a low address-space limit, where the code before `effa2e1` aborted. Not yet verified by an audit. |
 | AUD-006-BLD001 | verified | `32651c2` | `aeefbdf` | The active graphs have aligned security dependencies and the three RustSec scopes were checked against identical lockfiles. |
 | AUD-006-ARC001 | verified | `32651c2` | `aeefbdf` | Isolation uses the first PID and user namespace distinction. The actual role checks pass on native Linux and CI. |
 | AUD-006-ARC002 | verified | `32651c2` | `aeefbdf` | Code-rules reviews fuzz Rust while excluding generated builds/corpora. The exact gate and unit tests pass. |
@@ -53,7 +53,7 @@ Current evidence from [AUD-011](AUD-011-2026-11-26.md). Earlier reports preserve
 | AUD-006-DOC006 | verified | `32651c2` | `aeefbdf` | Changelog separates library and repository changes. |
 | AUD-006-DOC007 | verified | `32651c2` | `aeefbdf` | SECURITY reports up to 144 KiB on measured Linux x86-64 and qualifies unmeasured systems. |
 | AUD-007-SEC001 | verified | `bd41e4d` | `aeefbdf` | Word indices for checks use protected Secret storage and check_word borrows the array. Native fast tests and bare-WASM check-word vectors passed. |
-| AUD-007-SEC002 | open | — | `aeefbdf` | RSC 0.2.0 lane tail still owns a Copy value with no explicit wipe. No physical residue claim across targets. |
+| AUD-007-SEC002 | fixed | `effa2e1` | — | The crate takes reed-solomon-core 0.3.0, whose lane tail adds the product through a reference (`zip(&made)`), so the wipe reaches the only copy. Not yet verified by an audit; no physical residue claim across targets. |
 | AUD-007-SEC003 | verified | `ed770a1` | `aeefbdf` | ctutils comparison now replaces hand-built early termination prevention. Fresh functional tests passed. Older helper exploration is a separate configuration and this audit does not re-establish every optimized comparison path. |
 | AUD-007-ARC001 | verified | `0ad43e6` | `aeefbdf` | Bare Wasm 28/28 in exact CI, with separately recorded WASI and browser gaps. |
 | AUD-007-ARC002 | verified | `bd41e4d` | `aeefbdf` | Recovery fuzzer checks rejected counts, verifier mismatch, ordering and original short length inclusion. |
