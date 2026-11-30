@@ -1,0 +1,11 @@
+[package]
+name = "aud013-stacks-after-isolation"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# A workspace of its own, apart from the crate's.
+[workspace]
+
+[dependencies]
+mhfe-core = { path = "../../../.." }
