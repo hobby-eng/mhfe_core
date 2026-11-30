@@ -2,8 +2,7 @@
 # per item, with its kind, its path and the attributes that tell a user of the crate where it
 # exists and whether it may grow. Methods, fields and associated items are not listed. Items that
 # `protect` passes on from secret-protection-core are listed as `use`; they keep that crate's
-# attributes, so its exhaustive `SecretError` is an exception to the rule that public enums may
-# grow, and they change only with its line, which moves this crate's version with it.
+# attributes and change only with its line, which moves this crate's version with it.
 struct mhfe_core::Mhfe
 struct mhfe_core::Recovery
 struct mhfe_core::Reading

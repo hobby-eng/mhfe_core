@@ -31,7 +31,8 @@ impl Password {
     /// Encodes `text`, the password as typed, without case folding, trimming or any other change.
     /// Errors, in this order: [`Error::ForbiddenCharacter`], [`Error::UnassignedCharacter`],
     /// [`Error::EmptyPassword`], [`Error::PasswordTooLong`]; a password is never truncated, and one
-    /// that is too long is refused before it is written.
+    /// that is too long is refused before it is written. [`Error::OutOfMemory`] where the system
+    /// gives no memory for its NFKD.
     ///
     /// A host whose input is UTF-16 or bytes converts it strictly, an unpaired surrogate or
     /// invalid UTF-8 refused rather than replaced by U+FFFD or `?`, into a
@@ -64,7 +65,7 @@ impl Password {
             0 => Err(Error::EmptyPassword),
             bytes if bytes > Self::MAX_BYTES => Err(Error::PasswordTooLong { bytes }),
             _ => Ok(Self {
-                encoded: nfkd.write(),
+                encoded: nfkd.write().map_err(|_| Error::OutOfMemory)?,
             }),
         }
     }

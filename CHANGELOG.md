@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+Same specification 0.7.0, same containers, readings, repair words and check words as 0.3.0.
+
+### Library
+
+- `protect` is secret-protection-core 0.3.1, which this crate requires exactly. Its 0.3 line
+  changes types a program uses with this crate: `Protection::ALL` is two entries longer,
+  `SecretError` has the variant `NotGuaranteed` and is `#[non_exhaustive]`, `Worker` is neither
+  `Send` nor `Sync`, and the isolation report has the fields `memory_limited` and
+  `no_controlling_terminal`. So this crate's version moves to 0.4.0. A program that also uses
+  secret-protection-core itself takes 0.3.1.
+- The repair words come from reed-solomon-core 0.3.0, the same code, cards and repairs. It wipes
+  the copy of a word number that 0.2.0 left in a step of its arithmetic.
+- `Password::new` and `wallet_check::Seed::derive` ask the system for the memory of the NFKD, and
+  of the second buffer that reordering combining marks needs, before they write a byte, and return
+  `Error::OutOfMemory` where it gives none. Before, the program ended. `Error::OutOfMemory` now
+  reads "not enough memory for the operation".
+- The stack is cleared after each call in WebAssembly too, on the main stack. On Linux, Android,
+  Apple's systems, Windows and WebAssembly the clearing stops 16 KiB above the end of the stack, so
+  a smaller stack, such as musl's default of 128 KiB, gets a shorter clearing rather than an
+  overflow, and where that end cannot be found, nothing is cleared, where 128 KiB were before. The
+  four calls measured on Linux x86-64 ran on threads of 16 KiB, where they needed up to 144 KiB
+  before. The clearing writes its frames twice, as one pass left a few bytes of each on 32-bit x86,
+  Apple's AArch64 and Windows.
+- The native engine wipes its work area with secret-protection-core's `WorkArea::wipe`, in the same
+  time as its own loop did, and refuses a call that asks for more memory than it reserved before
+  it lends the area for writing, so that an area no call has used is not made resident to be
+  wiped.
+- From secret-protection-core 0.3.1: a `Secret` never written to is given back untouched, so a
+  buffer refused or left unused is not made resident to be wiped; on Linux up to 4,096 secrets of
+  the process lie in the kernel's secret memory at a time, beyond them ordinary pages; on Windows
+  each `Secret` grows the working set by its own pages.
+
+### Repository
+
+- `tests/secret_memory.rs` gives `Seed::derive`, in a child process whose address space is limited
+  to 16 MiB above what it uses, a passphrase of 64 MiB and one of 10 MiB of combining marks out of
+  order, whose second buffer does not fit: each call returns `Error::OutOfMemory`, and a short
+  passphrase still gives its seed.
+
 ## 0.3.0 (2026-11-26)
 
 Same specification 0.7.0, same containers, readings, repair words and check words as 0.2.0.

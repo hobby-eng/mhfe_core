@@ -52,6 +52,11 @@ fn main() {
         linux::secrets_under_every_lock_limit();
         return;
     }
+    #[cfg(target_os = "linux")]
+    if std::env::var_os(linux::NO_MEMORY_ROLE).is_some() {
+        linux::a_passphrase_under_a_low_memory_limit();
+        return;
+    }
     // WebAssembly has no pages of its own to give a secret: it is a heap buffer there.
     #[cfg(any(unix, windows))]
     run(
@@ -67,6 +72,11 @@ fn main() {
     run(
         "a secret works under every lock limit and says whether it is locked",
         linux::a_secret_works_under_every_lock_limit,
+    );
+    #[cfg(target_os = "linux")]
+    run(
+        "a passphrase the system has no memory for is refused, and the program goes on",
+        linux::a_passphrase_the_system_has_no_memory_for_is_refused,
     );
     #[cfg(not(target_arch = "wasm32"))]
     run(
@@ -179,9 +189,12 @@ mod linux {
     use std::process::Command;
 
     use mhfe_core::protect::Secret;
+    use mhfe_core::{Error, Phrase, wallet_check::Seed};
 
     /// The variable that starts this program as the child of the lock-limit test.
     pub(super) const ROLE: &str = "MHFE_CORE_TEST_LOCK_LIMITS";
+    /// The variable that starts this program as the child of the memory-limit test.
+    pub(super) const NO_MEMORY_ROLE: &str = "MHFE_CORE_TEST_NO_MEMORY";
 
     /// The highest lock limit tried, Linux's default: a higher one, or none, only makes the way
     /// down longer.
@@ -307,6 +320,45 @@ mod linux {
             assert_eq!(libc::munmap(page, bytes), 0);
             available
         }
+    }
+
+    /// In a child process, whose limit on its address space stays its own: a passphrase pasted
+    /// from a large file on a system short of memory ended the program before.
+    pub(super) fn a_passphrase_the_system_has_no_memory_for_is_refused() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .env(NO_MEMORY_ROLE, "child")
+            .status()
+            .unwrap();
+        assert!(status.success(), "{status}");
+    }
+
+    /// The child's part, under a limit 16 MiB above the address space in use: a passphrase of
+    /// 64 MiB, its NFKD as long, and one of 10 MiB of combining marks out of canonical order,
+    /// whose NFKD fits but not the second buffer that orders them, are refused with
+    /// `OutOfMemory`, and a short one still gives its seed.
+    pub(super) fn a_passphrase_under_a_low_memory_limit() {
+        let phrase = Phrase::from_entropy(&[0; 32]).unwrap();
+        let passphrase = "a".repeat(64 << 20);
+        // U+0301 (class 230) before U+0316 (class 220): every pair is out of order.
+        let unordered = format!("a{}", "\u{301}\u{316}".repeat(10 << 18));
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: u64 = statm.split(' ').next().unwrap().parse().unwrap();
+        // SAFETY: sysconf takes an integer and touches no memory of this process.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        let bytes = pages * page + (16 << 20);
+        let limit = libc::rlimit {
+            rlim_cur: bytes,
+            rlim_max: bytes,
+        };
+        // SAFETY: setrlimit reads the struct, which lives for the call.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) }, 0);
+        for passphrase in [&passphrase, &unordered] {
+            assert_eq!(
+                Seed::derive(&phrase, passphrase).err(),
+                Some(Error::OutOfMemory)
+            );
+        }
+        assert!(Seed::derive(&phrase, "public").is_ok());
     }
 
     /// In a child process: the limit stays its own, and so does a SIGBUS at a write to a page

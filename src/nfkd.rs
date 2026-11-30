@@ -7,29 +7,39 @@
 //! decomposes into non-starters, such as U+0F73 or U+0F75, joins the run before it. A run of
 //! non-starters that came out of canonical order is put in that order when a starter or the end of
 //! the text closes it, by a stable counting sort on the canonical combining class through a second
-//! [`Secret`], so that the time stays linear in the length of the text whatever its order.
+//! [`Secret`], so that the time stays linear in the length of the text whatever its order. Both
+//! are asked of the system before a byte is written, and a refusal is the caller's to report.
 
 use unicode_normalization::char::{canonical_combining_class, decompose_compatible};
 
-use crate::protect::Secret;
+use crate::protect::{Secret, SecretError};
 
 /// The NFKD of one text: counted first, written on request.
 pub(crate) struct Nfkd<'a> {
     text: &'a str,
     bytes: usize,
+    /// Whether a non-starter follows one of a higher class, so that a run needs ordering.
+    reorders: bool,
 }
 
 impl<'a> Nfkd<'a> {
     /// Counts the UTF-8 bytes of the NFKD of `text` without writing them.
     pub(crate) fn of(text: &'a str) -> Self {
-        let mut bytes = 0;
+        let (mut bytes, mut last, mut reorders) = (0, 0, false);
         for character in text.chars() {
-            // Saturating: on a 32-bit target a long text could wrap the count to a small one.
             decompose_compatible(character, |part| {
-                bytes = usize::saturating_add(bytes, part.len_utf8())
+                // Saturating: on a 32-bit target a long text could wrap the count to a small one.
+                bytes = usize::saturating_add(bytes, part.len_utf8());
+                let class = canonical_combining_class(part);
+                reorders |= class != 0 && class < last;
+                last = class;
             });
         }
-        Self { text, bytes }
+        Self {
+            text,
+            bytes,
+            reorders,
+        }
     }
 
     /// The length of the NFKD in UTF-8 bytes.
@@ -37,12 +47,16 @@ impl<'a> Nfkd<'a> {
         self.bytes
     }
 
-    /// The NFKD in a [`Secret`] of exactly its length.
-    pub(crate) fn write(self) -> Secret {
-        let mut written = Secret::zeroed(self.bytes);
+    /// The NFKD in a [`Secret`] of exactly its length, or [`SecretError::NoMemory`] where the
+    /// system gives no pages for it or for the second one that ordering needs.
+    pub(crate) fn write(self) -> Result<Secret, SecretError> {
+        let mut written = Secret::try_zeroed(self.bytes)?;
+        // As long as the whole text, which no run outgrows, and only where a run needs it.
+        let mut spare = match self.reorders {
+            true => Some(Secret::try_zeroed(self.bytes)?),
+            false => None,
+        };
         let out = written.as_mut_bytes();
-        // Made at the first run out of order: a run never outgrows the whole text.
-        let mut spare: Option<Secret> = None;
         let mut end = 0;
         // Where the run of non-starters that ends at `end` begins, the class of its last
         // character, and whether a character came after one of a higher class.
@@ -53,7 +67,7 @@ impl<'a> Nfkd<'a> {
             decompose_compatible(character, |part| {
                 let class = canonical_combining_class(part);
                 if class == 0 && unordered {
-                    order(&mut out[run..end], &mut spare, self.bytes);
+                    order(&mut out[run..end], &mut spare);
                     unordered = false;
                 } else if class != 0 && class < last {
                     unordered = true;
@@ -68,22 +82,24 @@ impl<'a> Nfkd<'a> {
             });
         }
         if unordered {
-            order(&mut out[run..end], &mut spare, self.bytes);
+            order(&mut out[run..end], &mut spare);
         }
-        written
+        Ok(written)
     }
 }
 
 /// Puts `run`, non-starters out of canonical order, in that order: a stable counting sort on the
 /// canonical combining class, which keeps equal classes in their order, through `spare`, a
-/// [`Secret`] of `bytes`, the whole text's length, made on the first call.
+/// [`Secret`] as long as the whole text.
 #[expect(
     clippy::expect_used,
-    reason = "the run holds whole characters that the writing pass wrote"
+    reason = "the count saw every run out of order that the writing pass finds, and the run \
+              holds whole characters that the writing pass wrote"
 )]
-fn order(run: &mut [u8], spare: &mut Option<Secret>, bytes: usize) {
+fn order(run: &mut [u8], spare: &mut Option<Secret>) {
     let copy = &mut spare
-        .get_or_insert_with(|| Secret::zeroed(bytes))
+        .as_mut()
+        .expect("the count made a spare for a text with a run out of order")
         .as_mut_bytes()[..run.len()];
     copy.copy_from_slice(run);
     let copy = std::str::from_utf8(copy).expect("the run is UTF-8 that the writing pass wrote");
@@ -117,7 +133,7 @@ mod tests {
     fn nfkd(text: &str) -> Vec<u8> {
         let counted = Nfkd::of(text);
         let bytes = counted.bytes();
-        let written = counted.write();
+        let written = counted.write().unwrap();
         assert_eq!(written.as_bytes().len(), bytes, "{text:?}");
         written.as_bytes().to_vec()
     }
@@ -229,7 +245,7 @@ mod tests {
     fn a_long_run_out_of_order_is_written_in_linear_time() {
         let text = format!("a{}", "\u{316}\u{301}".repeat(80_000));
         let start = std::time::Instant::now();
-        let written = Nfkd::of(&text).write();
+        let written = Nfkd::of(&text).write().unwrap();
         assert!(start.elapsed() < std::time::Duration::from_secs(10));
         assert_eq!(written.as_bytes().len(), text.len());
     }

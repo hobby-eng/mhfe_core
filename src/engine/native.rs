@@ -4,7 +4,6 @@
 use argon2::{Algorithm, Argon2, Block, Params, Version};
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use secret_protection_core::WorkArea;
-use zeroize::Zeroize;
 
 use super::{Argon2Engine, KEY_BYTES, SALT_BYTES};
 use crate::{Error, stack};
@@ -108,13 +107,14 @@ impl NativeArgon2 {
         let refused = |_| Error::Argon2Failed {
             code: ARGON2_INCORRECT_PARAMETER,
         };
-        let blocks = blocks(&mut self.work_area);
-        // A block is 1 KiB.
-        if memory_kib as usize > blocks.len() {
+        // Refused before the area is lent for writing, so that an area no call has used stays as
+        // the system made it and its wipe writes nothing. A block is 1 KiB.
+        if memory_kib as usize > self.work_area.as_slice().len() / Block::SIZE {
             return Err(Error::OutOfMemory);
         }
         let params = Params::new(memory_kib, passes, LANES, Some(KEY_BYTES)).map_err(refused)?;
         let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+        let blocks = blocks(&mut self.work_area);
         // In a frame of its own, so that the clearing of the thread that holds H0 and the tag
         // starts above everything the hash wrote.
         self.threads
@@ -124,15 +124,6 @@ impl NativeArgon2 {
                 })
             })
             .map_err(refused)
-    }
-
-    /// Overwrites the whole area with zeros.
-    fn wipe(&mut self) {
-        // zeroize writes through volatile stores, which the compiler may not remove even though
-        // the memory is not read again before it is given back.
-        for block in blocks(&mut self.work_area) {
-            AsMut::<[u64]>::as_mut(block).zeroize();
-        }
     }
 }
 
@@ -150,7 +141,8 @@ impl Argon2Engine for NativeArgon2 {
         // RustCrypto wipes neither the area nor the stacks, where it leaves its hashes and the
         // blocks of its compression. A pool thread lives on, so nothing else ever clears them.
         self.threads.broadcast(|_| stack::overwrite());
-        self.wipe();
+        // The whole area, with writes the compiler keeps, though nothing reads it again.
+        self.work_area.wipe();
         result
     }
 }

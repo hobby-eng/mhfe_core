@@ -1,6 +1,6 @@
 [package]
 name = "mhfe-core"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Sergei Semenov"]
@@ -40,11 +40,11 @@ ctutils = "0.4"
 # `SecretError`, `Isolation` and `write_secret` on. Exact, not a caret: the safety of every secret
 # rests on it, so a new version of it reaches the programs that use this crate only with a release
 # of this crate tested with it.
-secret-protection-core = "=0.2.0"
+secret-protection-core = "=0.3.1"
 # The code of the repair words, MHFE-REPAIR-1: the cyclic Reed–Solomon code over GF(2^11), one
 # card a word, on the caller's memory (`CyclicWords`). Its default feature `protect` clears the
 # stack after its calls through the same secret-protection-core. Exact, not a caret, as above.
-reed-solomon-core = "=0.2.0"
+reed-solomon-core = "=0.3.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Argon2id for the native engine; a WebAssembly host supplies its own. Exact, not a caret: every tag

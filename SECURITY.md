@@ -21,26 +21,28 @@ the word numbers of a repair and what it changed, and the word indexes of a pass
 
 A password or passphrase is normalized (NFKD) directly into its `Secret`, so no copy of it reaches
 ordinary memory: `tests/secret_memory.rs` counts the heap allocations while this happens and finds
-none. Each typed word is read into an 8-byte buffer on the stack, which is wiped afterwards, and a
-longer word is refused without being copied. Repair words are computed on the stack too.
-reed-solomon-core 0.2.0 makes one more copy of a word number in a step of its arithmetic and does
-not wipe it. Where the compiled code keeps it was not measured: a native build's clearing of the
-stack covers it only if it lies there, and WebAssembly clears nothing. A later release of that
-crate is to remove it.
+none. Its pages, and those of a second `Secret` where combining marks need reordering, are asked of
+the system before a byte is written; where the system gives none, the call returns
+`Error::OutOfMemory` and the program goes on. Each typed word is read into an 8-byte buffer on the
+stack, which is wiped afterwards, and a longer word is refused without being copied. Repair words
+are computed on the stack too, in arrays wiped after use, and reed-solomon-core 0.3.0 wipes the
+values of its own arithmetic where it makes them.
 
 The `blake2`, `hmac` and `sha2` libraries wipe their internal state when they finish. The `bip39`
 library does not: when it reads or writes a phrase or computes a seed, its intermediate values stay
 on the stack. So every round, and every public function that computes with a secret, overwrites 128
-KiB of the stack below its frame when it is done. The exceptions are `Repaired::changes` and the
-functions of `protect` and the engine. How deep these calls write has not been measured, so this is
-best effort. Such a call needs more than 128 KiB of free stack: the four measured on Linux x86-64,
-for a phrase, a password, a card and a repair, in release and debug builds, took up to 144 KiB, the
-repair calls the most, as reed-solomon-core clears inside them too. Other systems were not
-measured. On a smaller thread stack, such as musl's default of 128 KiB, it ends the process. In
-WebAssembly nothing is overwritten, as clearing could run past the stack's end: with rustc's
-default layout, where the stack comes first in linear memory, that traps, and with another layout
-it would write into other data. What these functions leave stays in the instance's memory until
-later calls overwrite it or the host ends the instance.
+KiB of the stack below its frame when it is done, in WebAssembly too. The exceptions are
+`Repaired::changes` and the functions of `protect` and the engine. How deep these calls write has
+not been measured, so this is best effort. On Linux, Android, Apple's systems and Windows the
+clearing stops 16 KiB above the end of the thread's stack, and in WebAssembly 16 KiB above the
+lowest address the linker gives the main stack, so on a smaller stack, such as musl's default of
+128 KiB, it covers less rather than ending the process. Where it cannot find that end, as for a
+Linux main thread without `/proc` or a stack the system does not name for the thread, it clears
+nothing. On other systems it writes the whole 128 KiB, and a smaller stack ends the process at its
+guard page. A whole clearing needs about 150 KiB of free stack below the call's frame in an
+optimized build: the 134 KiB it takes and the 16 KiB it leaves. The four calls measured on Linux
+x86-64, for a phrase, a password, a card and a repair, ran on threads of 16 KiB in release and
+debug builds, where the clearing has no room; other systems were not measured.
 
 Argon2id runs on four threads of the engine's own, the lanes and the first and last hash, so the
 caller's stack stays out of it. RustCrypto's `argon2` keeps H0, its hashes and the blocks of its
@@ -86,11 +88,9 @@ effort, and the engine that compiles WebAssembly may still branch on a byte.
   hibernation.
 - Free memory. `NativeArgon2::new` reserves the work area without estimating what is free, and a
   reservation the system grants can still end the process when it is used (overcommit, the
-  out-of-memory or low-memory killer, jetsam). The program checks free memory first.
-- Memory for a passphrase. `wallet_check::Seed::derive` writes its NFKD into one `Secret` of its
-  length, and a second as long when combining marks need reordering; a system with no memory for
-  them ends the program, as secret-protection-core 0.2.0 makes a `Secret` that cannot fail. A
-  passphrase longer than any buffer of the system is refused before.
+  out-of-memory or low-memory killer, jetsam). The program checks free memory first. The same holds
+  for the NFKD of a passphrase, whose pages secret-protection-core makes resident when it locks
+  them: a program bounds a passphrase it reads from a file or the clipboard.
 - The settings of an operation. While Argon2id runs, another process can see how much memory the
   process uses, on Linux in `/proc/PID/status` even when it cannot read the memory itself, and from
   it the memory level; the time each round takes then gives the PIM. The specification lets the
@@ -101,9 +101,9 @@ effort, and the engine that compiles WebAssembly may still branch on a byte.
 ## Each system
 
 `protect::Secret`, `protect::Isolation::enter()` and `protect::write_secret` are those of
-[secret-protection-core](https://github.com/hobby-eng/secret-protection-core) 0.2: its
-[security policy](https://github.com/hobby-eng/secret-protection-core/blob/v0.2.0/SECURITY.md) and
-[technical guide](https://github.com/hobby-eng/secret-protection-core/blob/v0.2.0/docs/TECHNICAL.md)
+[secret-protection-core](https://github.com/hobby-eng/secret-protection-core) 0.3: its
+[security policy](https://github.com/hobby-eng/secret-protection-core/blob/v0.3.1/SECURITY.md) and
+[technical guide](https://github.com/hobby-eng/secret-protection-core/blob/v0.3.1/docs/TECHNICAL.md)
 say what each system offers a `Secret`, what isolation applies there, for which threads, and what it
 does not cover. A field of the isolation report is true only when reading the protection back
 confirmed it, and a refusal shows as `false`, never as an error. On every system, descriptors and
@@ -118,8 +118,9 @@ What this crate adds to it:
   whole process, the lanes included. On Linux it also lets every `Secret` try the kernel's secret
   memory: secret-protection-core decides that once, at an `enter()` made while the process has one
   thread or at the first `Secret`, whichever comes first, and only a process of one thread then
-  may. A `Secret` gets it on x86-64 and AArch64 where the kernel offers it and grants the pages.
-  Otherwise it lies on anonymous pages, which root can read. secret-protection-core tries to lock
+  may. A `Secret` gets it on x86-64 and AArch64 where the kernel offers it and grants the pages,
+  for up to 4,096 secrets of the process at a time. Otherwise it lies on anonymous pages, which
+  root can read. secret-protection-core tries to lock
   them with `mlock`, and a refusal, such as one over the lock limit, leaves them unlocked:
   `Secret::is_locked` tells, and `Secret::locked` refuses a secret that would not be locked.
 - `Isolation::enter()` applies every protection that has no option of its own: the dump settings of
@@ -133,13 +134,16 @@ What this crate adds to it:
   they hold, on Windows writing the clipboard, and from Linux 6.12 signals to processes outside the
   Landlock layer. The options stay off: refusing file locks and `sendmsg`, signals only to the
   process itself, locking all memory, refusing new executable code, loading only DLLs that Microsoft
-  signed, and putting the filter on threads that already run. A program that needs one takes
-  secret-protection-core itself, exactly the version this crate pins (0.2.0), and calls
-  `Isolation::enter_with` with its `Options`.
-- In WebAssembly a `Secret` is an ordinary heap buffer, wiped when it is dropped, and the stack is
-  not cleared after a call. Ending the instance, after an operation or after a session of several,
-  frees what the stack held, though nothing promises that the memory is overwritten. Isolation
-  applies nothing there, and the Argon2id engine and its memory belong to the host.
+  signed, putting the filter on threads that already run, leaving the controlling terminal and a
+  limit on the process's memory. A program that needs one takes secret-protection-core itself,
+  exactly the version this crate pins (0.3.1), and calls `Isolation::enter_with` with its
+  `Options`.
+- In WebAssembly a `Secret` is an ordinary heap buffer, wiped when it is dropped, and the clearing
+  after a call reaches only the main stack in linear memory, down to 16 KiB above its lowest
+  address. What the engine that runs the module keeps on its own stack and in registers, what lies
+  deeper than the clearing and other threads' stacks stay in the instance until later calls
+  overwrite them or the host ends it, which frees the memory without promising to overwrite it.
+  Isolation applies nothing there, and the Argon2id engine and its memory belong to the host.
 
 ## Unsafe Rust and failures
 
@@ -148,7 +152,8 @@ function that hands memory to Argon2, which explains in a comment why it is safe
 operating system are secret-protection-core's, each with its own such comment.
 
 If the system refuses Argon2's memory, or a call asks for more than was reserved, the library
-reports `Error::OutOfMemory`. Any other Argon2 failure is `Error::Argon2Failed`, with an error
+reports `Error::OutOfMemory`, as it does where the system gives no memory for the NFKD of a password
+or passphrase. Any other Argon2 failure is `Error::Argon2Failed`, with an error
 number from the list of the reference Argon2 code.
 
 ## Release workflow

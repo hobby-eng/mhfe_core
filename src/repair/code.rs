@@ -3,11 +3,11 @@
 //! step of 1, so that g(x) = (x + alpha)(x + alpha^2)...(x + alpha^k).
 //!
 //! The word numbers, and the values this crate computes from them, are held in fixed arrays on the
-//! stack, never on the heap, each wiped when it goes out of use, as in WebAssembly nothing clears
-//! the stack; reed-solomon-core 0.2.0 leaves one more copy of a word number unwiped, as SECURITY.md
-//! says. In a native build the profile's public functions but `Repaired::changes` also clear the
-//! stack after them (`stack::cleared`), and the calls of reed-solomon-core clear it too, through
-//! the same secret-protection-core, and wipe their working room.
+//! stack, never on the heap, each wiped when it goes out of use, as the clearing of the stack
+//! stops short of a small stack's end; reed-solomon-core wipes the values of its own arithmetic.
+//! The profile's public functions but `Repaired::changes` also clear the stack after them
+//! (`stack::cleared`), and the calls of reed-solomon-core clear it too, through the same
+//! secret-protection-core, and wipe their working room.
 
 use reed_solomon_core::{CyclicWords, Field};
 use zeroize::Zeroizing;

@@ -68,7 +68,8 @@ pub enum Error {
     FixedPoint,
     /// The new container did not decrypt to the original: nothing was released.
     CreationCheckFailed,
-    /// The memory for Argon2id could not be reserved.
+    /// Not enough memory: the work area of Argon2id could not be reserved or is smaller than a
+    /// call asks, or the system gave none for the NFKD of a password or passphrase.
     OutOfMemory,
     /// A BIP39 passphrase whose NFKD is longer than any buffer of this system can be.
     PassphraseTooLong {
@@ -141,7 +142,7 @@ impl fmt::Display for Error {
             Self::CreationCheckFailed => {
                 f.write_str("the new container did not decrypt to the original")
             }
-            Self::OutOfMemory => f.write_str("the memory for Argon2id could not be reserved"),
+            Self::OutOfMemory => f.write_str("not enough memory for the operation"),
             Self::PassphraseTooLong { bytes } => write!(
                 f,
                 "the passphrase's NFKD of {bytes} bytes is longer than this system can hold"

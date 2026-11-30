@@ -22,13 +22,13 @@
 //! the system allows it, and in WebAssembly an ordinary heap buffer.
 //! [`protect::Isolation::enter`] applies the default protections of the system against a secret
 //! leaving the process and reports what holds, and in a native build `protect::write_secret` shows
-//! a secret past the standard library's output buffer. In a native build, after each call that
-//! computes with a secret, but [`repair::Repaired::changes`] and those of [`protect`] and the
-//! engine, the crate overwrites 128 KiB of the stack below the caller's frame, so such a call needs
-//! more than 128 KiB of free stack: the four measured on Linux x86-64, for a phrase, a password, a
-//! card and a repair, took up to 144 KiB, and other systems were not measured. On a smaller thread
-//! stack, such as musl's default of 128 KiB, it ends the process. WebAssembly leaves the stack as
-//! it is, as clearing could run past its end; its buffers are still wiped when dropped.
+//! a secret past the standard library's output buffer. After each call that computes with a
+//! secret, but [`repair::Repaired::changes`] and those of [`protect`] and the engine, the crate
+//! overwrites 128 KiB of the stack below the caller's frame, in WebAssembly too. On Linux,
+//! Android, Apple's systems, Windows and WebAssembly the clearing stops 16 KiB above the end of the
+//! stack, so on a smaller one, such as musl's default of 128 KiB, it covers less rather than
+//! ending the process, and where it cannot find that end it clears nothing; a whole clearing needs
+//! about 150 KiB of free stack in an optimized build. SECURITY.md says more.
 //!
 //! The construction is experimental and has not been independently reviewed.
 //!
