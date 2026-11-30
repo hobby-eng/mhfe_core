@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0 (2026-11-30)
 
 Same specification 0.7.0, same containers, readings, repair words and check words as 0.3.0.
 
