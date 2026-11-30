@@ -143,8 +143,8 @@ and the package check run in CI. The full-cost vectors take hours:
 `fuzz/` read what a person gives the crate, from a phrase to a container with its card; the release
 workflow runs each for 90 seconds before it packages a version.
 
-The last coverage measurement, of commit `1fe8761` on 2026-11-26, ran 105 checks on Linux x86-64
-and covered **96.84%** of the measured source lines (2,298 of 2,373).
+The last coverage measurement, of commit `e481a73` on 2026-11-30, ran 107 checks on Linux x86-64
+and covered **96.97%** of the measured source lines (2,403 of 2,478).
 [Coverage report](https://github.com/hobby-eng/mhfe_core/blob/main/docs/COVERAGE.md)
 
 ## Audits
