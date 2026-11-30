@@ -39,7 +39,21 @@ least 2 GiB; musl; and big-endian Linux.
   them, and `release.yml` runs each for 90 seconds before it packages a tag.
 - Ordinary audit: each fuzz target for 5 minutes; Miri on the host for the unit tests that make no
   system call.
-- Release audit: each fuzz target for 30 minutes, and AddressSanitizer on the Linux x86-64 suite.
+- Release audit: each fuzz target for 30 minutes, and AddressSanitizer on the Linux x86-64 suite,
+  with this command:
+
+  ```sh
+  MHFE_CORE_SANITIZER=address ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 \
+  RUSTFLAGS=-Zsanitizer=address RUSTDOCFLAGS=-Zsanitizer=address \
+  cargo +nightly-2026-11-13 test --locked -Zbuild-std --target x86_64-unknown-linux-gnu
+  ```
+
+  The sanitizer's `mlock` returns success without locking, so `MHFE_CORE_SANITIZER` leaves out the
+  checks of the lock state: the `lo` flag of the engine's stacks, and in `tests/secret_memory.rs`
+  the lock-limit program and the lock of the work area. Its fake stack moves a function's locals to the heap, where the stack
+  search of the engine's threads would read the wrong memory and the heap count of a password
+  would grow, so `detect_stack_use_after_return=0` turns it off; the leak checker needs `ptrace`,
+  which an isolated process refuses, so `detect_leaks=0`. A failure that remains is the sanitizer's.
 
 ## Tests
 

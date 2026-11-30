@@ -14,7 +14,9 @@ Never include a real seed phrase, password, private key or wallet file.
 
 Every secret the crate holds lives in a `protect::Secret`. On Unix and Windows a `Secret` has whole
 memory pages of its own, shared with no other data; in WebAssembly it is an ordinary heap buffer. It
-keeps a fixed size and is overwritten when it is dropped. This
+keeps a fixed size and is overwritten when it is dropped, on Unix and Windows once anything was
+written to it: pages never written still hold the zeros the system gave and are given back
+untouched. This
 covers the encoded password, the text of every phrase, the entropy and the cipher's state, each
 round's halves, message, salt, Argon2id key and mask, a BIP39 passphrase in NFKD, the BIP39 seed,
 the word numbers of a repair and what it changed, and the word indexes of a password check.
@@ -26,7 +28,8 @@ the system before a byte is written; where the system gives none, the call retur
 `Error::OutOfMemory` and the program goes on. Each typed word is read into an 8-byte buffer on the
 stack, which is wiped afterwards, and a longer word is refused without being copied. The word
 numbers of a repair or a card, and what is computed from them, lie in secret-protection-core's
-`SecretVec`s, pages of their own as a `Secret`'s are, wiped when they are dropped, and
+`SecretVec`s, pages of their own as a `Secret`'s are, which the crate fills with zeros before use,
+so that they are wiped when they are dropped, and
 reed-solomon-core 0.3.0 wipes the values of its own arithmetic where it makes them.
 
 The `blake2`, `hmac` and `sha2` libraries wipe their internal state when they finish. The `bip39`
@@ -126,7 +129,8 @@ a socket can no longer connect, bind, listen or accept.
 
 What this crate adds to it:
 
-- The engine's four threads, the Argon2id lanes, start in `NativeArgon2::new`. A program calls
+- The engine's threads, the four Argon2id lanes and on Unix the four threads that start each lane
+  on its protected stack and wait for it, eight in all, start in `NativeArgon2::new`. A program calls
   `Isolation::enter()` before it, while it has one thread, so that the protections hold for the
   whole process, the lanes included. On Linux it also lets every `Secret` try the kernel's secret
   memory: secret-protection-core decides that once, at an `enter()` made while the process has one

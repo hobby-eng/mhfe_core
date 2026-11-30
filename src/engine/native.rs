@@ -1,5 +1,6 @@
 //! Argon2id on RustCrypto's `argon2`, with one work area for every round and four threads of its
-//! own, on protected stacks where the system has them, which it leaves clean after every call.
+//! own, on protected stacks where the system has them, which it leaves clean after every call. On
+//! Unix a thread of its own starts each of the four and waits for it, eight threads in all.
 
 #[cfg(unix)]
 use std::io;
@@ -61,7 +62,8 @@ const ARGON2_INCORRECT_PARAMETER: i32 = -25;
 /// build. Its work area lies on memory pages of its own, kept out of core dumps and out of a child
 /// process where the system allows it. On Unix each thread runs on a stack of
 /// secret-protection-core's, of pages of its own, as protected as the system allows and wiped when
-/// the thread ends; no process may `fork` while an engine lives. Windows has no such stack: there
+/// the thread ends, started and waited for by a thread of its own that does none of the work, so
+/// that the engine has eight threads there; no process may `fork` while an engine lives. Windows has no such stack: there
 /// the threads run on ordinary ones, which may reach the page file and an error report. After
 /// every call the area is wiped and each thread overwrites its stack.
 pub struct NativeArgon2 {
@@ -418,10 +420,12 @@ mod tests {
 
     /// Each lane runs on a protected stack: out of core dumps (`dd`) and child processes (`wf`,
     /// zeros, or `dc`, nothing), and locked (`lo`) where the engine says so, which the lock limit
-    /// decides, as tests running beside this one lock memory too.
+    /// decides, as tests running beside this one lock memory too. Under AddressSanitizer, whose
+    /// `mlock` reports success without locking, the lock goes unchecked (docs/audits/TARGETS.md).
     #[cfg(target_os = "linux")]
     #[test]
     fn each_thread_runs_on_a_protected_stack() {
+        let lock_is_real = std::env::var_os("MHFE_CORE_SANITIZER").is_none();
         let engine = NativeArgon2::new(64).unwrap();
         assert!(engine.stacks.out_of_dumps && engine.stacks.out_of_children);
         let flags = engine.threads.broadcast(|_| {
@@ -432,7 +436,10 @@ mod tests {
         for flags in flags {
             assert!(has(&flags, "dd"), "{flags:?}");
             assert!(has(&flags, "wf") || has(&flags, "dc"), "{flags:?}");
-            assert!(!engine.stacks.locked || has(&flags, "lo"), "{flags:?}");
+            assert!(
+                !engine.stacks.locked || !lock_is_real || has(&flags, "lo"),
+                "{flags:?}"
+            );
         }
         assert_eq!(
             engine.is_locked(),

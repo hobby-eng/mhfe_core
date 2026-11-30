@@ -69,10 +69,12 @@ fn main() {
         a_secret_lies_on_pages_kept_out_of_swap_and_core_dumps,
     );
     #[cfg(target_os = "linux")]
-    run(
-        "a secret works under every lock limit and says whether it is locked",
-        linux::a_secret_works_under_every_lock_limit,
-    );
+    if lock_is_real() {
+        run(
+            "a secret works under every lock limit and says whether it is locked",
+            linux::a_secret_works_under_every_lock_limit,
+        );
+    }
     #[cfg(target_os = "linux")]
     run(
         "a passphrase the system has no memory for is refused, and the program goes on",
@@ -87,6 +89,13 @@ fn main() {
         "six hundred secrets made one after another each report their core-dump exclusion",
         six_hundred_secrets_made_one_after_another_report_their_core_dump_exclusion,
     );
+}
+
+/// Whether `mlock` locks: AddressSanitizer's reports success without locking, and its run sets
+/// `MHFE_CORE_SANITIZER` (docs/audits/TARGETS.md), which leaves out the checks of the lock state.
+#[cfg(not(target_arch = "wasm32"))]
+fn lock_is_real() -> bool {
+    std::env::var_os("MHFE_CORE_SANITIZER").is_none()
 }
 
 fn run(name: &str, check: fn()) {
@@ -134,9 +143,6 @@ fn a_secret_lies_on_pages_kept_out_of_swap_and_core_dumps() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn the_work_area_lies_on_pages_of_its_own() {
-    /// Just over 1 MiB: a size that no other mapping of this program has, also once rounded up to
-    /// whole pages of 16 or 64 KiB.
-    const AREA_KIB: u32 = 1028;
     #[cfg(unix)]
     let bytes = (AREA_KIB as usize * 1024).next_multiple_of(page_size());
     #[cfg(target_os = "linux")]
@@ -152,10 +158,17 @@ fn the_work_area_lies_on_pages_of_its_own() {
     let lockable = lock_limit() >= area + 4 * (512 << 10);
     #[cfg(not(unix))]
     let lockable = false;
-    assert_eq!(engine.is_locked(), lockable);
+    if lock_is_real() {
+        assert_eq!(engine.is_locked(), lockable);
+    }
     #[cfg(target_os = "linux")]
-    linux::work_area_is_marked(&before, bytes, lock_limit() >= area);
+    linux::work_area_is_marked(&before, bytes, lock_is_real().then(|| lock_limit() >= area));
 }
+
+/// Just over 1 MiB: a size that no other mapping of this program has, also once rounded up to whole
+/// pages of 16 or 64 KiB.
+#[cfg(not(target_arch = "wasm32"))]
+const AREA_KIB: u32 = 1028;
 
 fn six_hundred_secrets_made_one_after_another_report_their_core_dump_exclusion() {
     // More than the 512 error-report exclusions that Windows holds for a process: each secret
@@ -285,8 +298,8 @@ mod linux {
     }
 
     /// The one new mapping of `bytes` bytes is out of core dumps and gives a child zeros, and it
-    /// is locked exactly when the engine says so.
-    pub(super) fn work_area_is_marked(before: &[Mapping], bytes: usize, locked: bool) {
+    /// is locked exactly when `locked` says so, where it says anything.
+    pub(super) fn work_area_is_marked(before: &[Mapping], bytes: usize, locked: Option<bool>) {
         let mappings = mappings();
         let new: Vec<&Mapping> = mappings
             .iter()
@@ -297,7 +310,9 @@ mod linux {
         let area = new[0];
         assert!(area.has("dd"), "{:?}", area.flags);
         assert_eq!(area.has("wf"), wipe_on_fork_available(), "{:?}", area.flags);
-        assert_eq!(area.has("lo"), locked, "{:?}", area.flags);
+        if let Some(locked) = locked {
+            assert_eq!(area.has("lo"), locked, "{:?}", area.flags);
+        }
     }
 
     /// Whether the kernel gives a child zeros for a page (Linux 4.14 and later), asked of a page of
@@ -324,6 +339,27 @@ mod linux {
             assert_eq!(libc::munmap(page, bytes), 0);
             available
         }
+    }
+
+    /// At a limit that holds the work area and not the threads' stacks, the engine says it is not
+    /// locked because of its stacks alone, as its area's mapping is locked. Only the soft limit
+    /// comes down, so that the lock-limit test can raise it again.
+    fn engine_unlocked_by_its_stacks(page: u64) {
+        let area = (super::AREA_KIB as usize * 1024).next_multiple_of(page as usize);
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit writes the struct, and setrlimit reads it; it lives for both calls.
+        unsafe {
+            assert_eq!(libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit), 0);
+            limit.rlim_cur = area as u64 + page;
+            assert_eq!(libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit), 0);
+        }
+        let before = mappings();
+        let engine = mhfe_core::NativeArgon2::new(super::AREA_KIB).unwrap();
+        work_area_is_marked(&before, area, Some(true));
+        assert!(!engine.is_locked());
     }
 
     /// In a child process, whose limit on its address space stays its own: a passphrase pasted
@@ -386,6 +422,7 @@ mod linux {
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
         let public = vec![0x5a; page as usize + 1];
         let highest = super::lock_limit().min(HIGHEST_LOCK_LIMIT);
+        engine_unlocked_by_its_stacks(page);
         for pages in (0..=highest / page).rev() {
             let limit = libc::rlimit {
                 rlim_cur: pages * page,

@@ -31,7 +31,8 @@ Same specification 0.7.0, same containers, readings, repair words and check word
   wiped.
 - On Unix the engine's four threads run on secret-protection-core's protected stacks of 512 KiB:
   locked where the lock limit holds them, out of core dumps (not on Apple's systems) and out of
-  child processes, and wiped when the engine ends. Before, they ran on ordinary stacks of 2 MiB,
+  child processes, and wiped when the engine ends. A thread of its own starts each of them and
+  waits for it, so the engine has eight threads there. Before, they ran on ordinary stacks of 2 MiB,
   where H0 and the blocks of the compression could reach swap or a core dump while Argon2 ran.
   `NativeArgon2::is_locked` and `is_out_of_dumps` now answer for the stacks too, and the new
   `is_out_of_children` for the area and the stacks. Windows has no protected stack, so its threads
@@ -54,8 +55,14 @@ Same specification 0.7.0, same containers, readings, repair words and check word
   passphrase still gives its seed.
 - A unit test reads the stack of each of the engine's threads in `/proc/self/smaps`: out of core
   dumps and child processes, and locked where the engine says so. The child process of the
-  lock-limit test runs the engine at a limit of 0, where its stacks are not locked and it still
-  gives the right tag.
+  lock-limit test runs the engine at a limit that holds its work area and not its stacks, where it
+  reports itself unlocked because of the stacks alone, and at a limit of 0, where it still gives the
+  right tag on its fallback stacks.
+- `docs/audits/TARGETS.md` gives the command of a release audit's AddressSanitizer run. Its
+  `MHFE_CORE_SANITIZER` leaves out the checks of the lock state, as the sanitizer's `mlock` reports
+  success without locking, and its options turn off the fake stack, which moves locals to the heap.
+- The documents say that a `Secret` is overwritten when it is dropped once anything was written to
+  it, as secret-protection-core 0.3.1 gives pages never written back untouched.
 
 ## 0.3.0 (2026-11-26)
 
