@@ -1,7 +1,7 @@
 # AUD-003 harnesses
 
 Probes of audit AUD-003 of mhfe-core, at tree `b50946b1fe5717321afce182074f3ac766a01a6a`. The report
-is [`../AUD-003-2026-11-01.md`](../AUD-003-2026-11-01.md). Public test data only.
+is [`../AUD-003-2026-11-01.md`](../0.2.0.md#aud-003). Public test data only.
 
 - `run-logged.sh <evidence folder> <name> <command...>` runs one command and keeps its output, exact
   command, UTC times, exit code and the SHA-256 of its log.

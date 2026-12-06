@@ -1,7 +1,7 @@
 # AUD-002 harnesses
 
 These programs belong to audit AUD-002 of mhfe-core, reported in
-[AUD-002-2026-10-27.md](../AUD-002-2026-10-27.md). The reviewed snapshot is commit
+[AUD-002-2026-10-27.md](../0.1.0.md#aud-002). The reviewed snapshot is commit
 `dec9c8115ff9ddbd32bb5fdd457ae9904043c966` (version 0.1.0). The release commit
 `c6eaa706866b9868cb51048d64b3d21752abce44` ("mhfe-core 0.1.0", tag `v0.1.0`), from which
 mhfe-core 0.1.0 was published on 2026-10-27, holds the fixes and keeps version 0.1.0 by the owner's

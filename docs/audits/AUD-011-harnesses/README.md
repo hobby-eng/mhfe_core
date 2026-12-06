@@ -3,7 +3,7 @@
 The reviewed commit is `aeefbdf70b43a9e889245e9312cd91599c18945d` in mhfe-core. Use the repository's pinned Rust toolchain, the
 checked-out specification submodule, and the workspace resource guard. Each command processes
 public fixtures or synthetic input. Command records and their outcomes are in the
-[structured report](../AUD-011-2026-11-26.json). Retained earlier checks are labeled by revision.
+[structured report](../0.3.0.json). Retained earlier checks are labeled by revision.
 
 From the repository root, with the workspace toolchains on PATH:
 
