@@ -18,6 +18,11 @@ Same specification 0.7.0, same containers, readings, repair words and check word
   least what that work requires; an engine that cannot have one is refused.
 - The repair words come from reed-solomon-core 0.4.0, which computes a card's words in numbers
   (`CyclicWords::encode_word`): the word numbers no longer pass through a copy in bytes.
+- A `Password` lies on a page closed to every access between its uses (secret-protection-core's
+  `ClosedSecret`), on Unix and on Windows where the page could not be locked. `Password::as_bytes`
+  gives way to `Password::read`, which opens it for one call, and `Password::is_closed` says
+  whether the system closed it. An API change: a program that read the bytes reads them in a
+  closure now.
 
 ### Repository
 

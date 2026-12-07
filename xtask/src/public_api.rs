@@ -1,11 +1,11 @@
 //! The public API is the list of docs/public-api.txt: the items that src/lib.rs and its public
 //! modules make public, read from the sources, each with its kind, its path and its `cfg` and
-//! `non_exhaustive` attributes. The check also refuses `macro_export` and `doc(hidden)` in any
-//! attribute in src/, `cfg_attr` included, a public item of a form it cannot read, and a public
-//! enum without `#[non_exhaustive]`, but for the enums of
-//! EXHAUSTIVE. It reads the sources as rustfmt writes them: an item of a module at the start of a
-//! line, its attributes on the lines just above it. An item that a `pub use` takes from a crate of
-//! EXTERNAL, whose sources it does not read, is listed with the kind `use`.
+//! `non_exhaustive` attributes, without their methods, fields, variants or signatures. The check
+//! also refuses `macro_export` and `doc(hidden)` in any attribute in src/, `cfg_attr` included, a
+//! public item of a form it cannot read, and a public enum without `#[non_exhaustive]`, but for the
+//! enums of EXHAUSTIVE. It reads the sources as rustfmt writes them: an item of a module at the
+//! start of a line, its attributes on the lines just above it. An item that a `pub use` takes from
+//! a crate of EXTERNAL, whose sources it does not read, is listed with the kind `use`.
 //!
 //! Run as `cargo xtask public-api`.
 

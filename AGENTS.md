@@ -30,8 +30,9 @@ records this crate's releases. `tests/fixtures/unicode18-ucd/` is Unicode's
   `cargo clippy --locked -p mhfe-core --all-targets --target wasm32-unknown-unknown -- -D warnings`;
   `cargo fmt --all --check`; `dprint check`; `cargo xtask <gate>` for the code rules
   (`code-rules`), copies (`copies`), public API (`public-api`) and vendored files (`vendored`).
-- The public API is `docs/public-api.txt`: a change of a public item changes it in the same
-  commit.
+- The public items are `docs/public-api.txt`, with their kinds, paths and attributes: a change of
+  one changes it in the same commit. The list and its gate leave out methods, fields, variants and
+  signatures; a change of those is read in the diff and named in `CHANGELOG.md`.
 - Full cost, announced first and run by hand:
   `cargo test --locked --release --test full_cost -- --ignored --nocapture`, shared among
   processes with `MHFE_VECTOR_SHARE=k/n`.

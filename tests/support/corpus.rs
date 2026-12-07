@@ -121,7 +121,7 @@ pub(crate) fn every_round(_: u32, _: u32) -> ControlFlow<()> {
 fn password_of(record: &Value) -> Password {
     let password = Password::new(text(record, "password")).unwrap();
     assert_eq!(
-        password.as_bytes(),
+        password.read(<[u8]>::to_vec),
         hex(text(record, "password_nfkd_utf8_hex"))
     );
     password

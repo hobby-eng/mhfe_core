@@ -145,13 +145,15 @@ impl Permutation<'_> {
             };
             write_message(message, geometry, self.work, round, source);
             round_salt(geometry, message, salt);
-            self.engine.argon2id(
-                self.password.as_bytes(),
-                salt,
-                self.work.memory_kib(),
-                self.work.passes(),
-                key,
-            )?;
+            self.password.read(|password| {
+                self.engine.argon2id(
+                    password,
+                    salt,
+                    self.work.memory_kib(),
+                    self.work.passes(),
+                    key,
+                )
+            })?;
             round_mask(geometry, key, message, mask);
             for (byte, mask_byte) in target.iter_mut().zip(mask.iter()) {
                 *byte ^= mask_byte;
@@ -489,7 +491,7 @@ mod tests {
             let inputs = &transcript["inputs"];
             let password = Password::new(text(inputs, "password")).unwrap();
             let encoded = hex(text(inputs, "password_nfkd_utf8_hex"));
-            assert_eq!(password.as_bytes(), encoded, "{name}");
+            assert_eq!(password.read(<[u8]>::to_vec), encoded, "{name}");
             let work = WorkFactor::new(number(inputs, "pim"), number(inputs, "memory_level"));
             let (suite, layout) = if text(&transcript, "suite_id") == Suite::SameLength.id() {
                 (Suite::SameLength, "state")

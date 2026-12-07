@@ -16,7 +16,9 @@ fuzz_target!(|data: &[u8]| {
     };
     if let Ok(password) = Password::new(text) {
         let expected: String = text.nfkd().collect();
-        assert_eq!(password.as_bytes(), expected.as_bytes());
-        assert!((1..=Password::MAX_BYTES).contains(&password.as_bytes().len()));
+        password.read(|encoded| {
+            assert_eq!(encoded, expected.as_bytes());
+            assert!((1..=Password::MAX_BYTES).contains(&encoded.len()));
+        });
     }
 });

@@ -4,13 +4,13 @@
 //! paragraph separators.
 
 use std::fmt;
+use std::sync::{Mutex, PoisonError};
 
 use unicode_normalization::UNICODE_VERSION;
 use unicode_normalization::char::is_public_assigned;
 
-use secret_protection_core::Nfkd;
+use secret_protection_core::{ClosedSecret, Nfkd};
 
-use crate::protect::Secret;
 use crate::{Error, stack};
 
 // The specification pins the character database; the dependency's requirement keeps it, and this
@@ -20,9 +20,14 @@ const _: () = assert!(
     "passwords need the Unicode 18.0.0 tables"
 );
 
-/// The encoded password `P_enc`, as every Argon2id call of an operation receives it.
+/// The encoded password `P_enc`, as every Argon2id call of an operation receives it. It lies on
+/// pages of its own that are closed to every access between its uses where the system allows: on
+/// Unix, and on Windows where the pages could not be locked, as Windows unlocks a page it closes
+/// and a locked page is kept out of the page file. Each password asks for its pages to be closed
+/// again when its own read returns or unwinds; reads of different passwords may overlap, and each
+/// is open for its own read.
 pub struct Password {
-    encoded: Secret,
+    encoded: Mutex<ClosedSecret>,
 }
 
 impl Password {
@@ -33,7 +38,8 @@ impl Password {
     /// Errors, in this order: [`Error::ForbiddenCharacter`], [`Error::UnassignedCharacter`],
     /// [`Error::EmptyPassword`], [`Error::PasswordTooLong`]; a password is never truncated, and one
     /// that is too long is refused before it is written. [`Error::OutOfMemory`] where the system
-    /// gives no memory for its NFKD.
+    /// gives no memory for its NFKD; the page that then holds it ends the program where there is
+    /// none for it, as a `Vec` does.
     ///
     /// A host whose input is UTF-16 or bytes converts it strictly, an unpaired surrogate or
     /// invalid UTF-8 refused rather than replaced by U+FFFD or `?`, into a
@@ -43,9 +49,29 @@ impl Password {
         stack::cleared(|| Self::encode(text))
     }
 
-    /// `P_enc`.
-    pub fn as_bytes(&self) -> &[u8] {
-        self.encoded.as_bytes()
+    /// Passes `P_enc` to `use_bytes`, with its pages open for that call alone: they are asked to
+    /// close again when it returns or unwinds, and the password stays whole for the next read. On
+    /// Windows a locked page stays open, as the type says. A read from another thread meanwhile
+    /// waits for this one to return. Not reentrant: no `read` or [`Password::is_closed`] of the
+    /// same password may be made inside `use_bytes`, as the lock it would take may deadlock or
+    /// panic. A read of another password may nest; code that nests reads on several threads takes
+    /// them in one order.
+    pub fn read<R>(&self, use_bytes: impl FnOnce(&[u8]) -> R) -> R {
+        self.encoded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read(use_bytes)
+    }
+
+    /// Whether the system last confirmed that the pages of `P_enc` allow no access: false where
+    /// they are locked on Windows, where the system refused to close them, and in WebAssembly,
+    /// which has no access rights for single pages. Not inside a [`Password::read`] of the same
+    /// password (see there).
+    pub fn is_closed(&self) -> bool {
+        self.encoded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_closed()
     }
 
     fn encode(text: &str) -> Result<Self, Error> {
@@ -65,9 +91,18 @@ impl Password {
         match nfkd.bytes() {
             0 => Err(Error::EmptyPassword),
             bytes if bytes > Self::MAX_BYTES => Err(Error::PasswordTooLong { bytes }),
-            _ => Ok(Self {
-                encoded: nfkd.write().map_err(|_| Error::OutOfMemory)?,
-            }),
+            bytes => {
+                let written = nfkd.write().map_err(|_| Error::OutOfMemory)?;
+                // A page at most, which is closed once the copy is in; the open NFKD is wiped
+                // when it is dropped here.
+                let mut encoded = ClosedSecret::preferring_lock(bytes);
+                encoded
+                    .push(written.as_bytes())
+                    .map_err(|_| Error::OutOfMemory)?;
+                Ok(Self {
+                    encoded: Mutex::new(encoded),
+                })
+            }
         }
     }
 }
@@ -105,7 +140,7 @@ mod tests {
     use super::*;
 
     fn encoded(text: &str) -> Vec<u8> {
-        Password::new(text).unwrap().as_bytes().to_vec()
+        Password::new(text).unwrap().read(<[u8]>::to_vec)
     }
 
     #[test]
@@ -295,8 +330,29 @@ mod tests {
     #[test]
     fn the_password_is_held_in_a_secret_of_its_own_size() {
         let password = Password::new("public test password").unwrap();
-        assert_eq!(password.encoded.capacity(), 20);
+        assert_eq!(password.encoded.lock().unwrap().capacity(), 20);
         // Locking depends on the lock limit, which tests/secret_memory.rs checks.
+    }
+
+    /// Unix closes the pages whether or not they are locked, before the first read and after
+    /// each one, also after a read whose work failed or unwound; the password stays whole.
+    #[cfg(unix)]
+    #[test]
+    fn the_password_is_closed_between_reads() {
+        let password = Password::new("public test password").unwrap();
+        assert!(password.is_closed());
+        assert_eq!(password.read(<[u8]>::len), 20);
+        assert!(password.is_closed());
+        let failed: Result<(), Error> = password.read(|_| Err(Error::OutOfMemory));
+        assert_eq!(failed, Err(Error::OutOfMemory));
+        assert!(password.is_closed());
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            password.read(|_| panic!("a failing use of the password"))
+        }));
+        assert!(unwound.is_err());
+        assert!(password.is_closed());
+        assert_eq!(password.read(<[u8]>::to_vec), b"public test password");
+        assert!(password.is_closed());
     }
 
     #[test]

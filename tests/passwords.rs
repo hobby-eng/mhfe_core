@@ -45,13 +45,13 @@ fn encodes_as_recorded(case: &Value, password: &str) {
         let password = result.unwrap();
         if case.get("expected_nfkd_utf8_hex").is_some() {
             assert_eq!(
-                password.as_bytes(),
+                password.read(<[u8]>::to_vec),
                 hex(text(case, "expected_nfkd_utf8_hex")),
                 "{id}"
             );
         }
         if let Some(bytes) = bytes {
-            assert_eq!(password.as_bytes().len(), bytes, "{id}");
+            assert_eq!(password.read(<[u8]>::len), bytes, "{id}");
         }
         return;
     };

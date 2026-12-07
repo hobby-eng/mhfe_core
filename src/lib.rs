@@ -22,7 +22,9 @@
 //! The crate reads no input. Every secret it holds lives in a [`protect::Secret`]: on Unix and
 //! Windows memory pages of its own, locked and kept out of core dumps where the system allows it,
 //! and overwritten when dropped once anything was written to them, as pages never written still
-//! hold the zeros the system gave; in WebAssembly an ordinary heap buffer, wiped when dropped.
+//! hold the zeros the system gave; in WebAssembly an ordinary heap buffer, wiped when dropped. The
+//! encoded password's `Secret` is held by secret-protection-core's `ClosedSecret`, which also
+//! closes its pages to every access between reads where the system allows, as [`Password`] says.
 //! [`protect::Isolation::enter`] applies the default protections of the system against a secret
 //! leaving the process and reports what holds, and in a native build `protect::write_secret` shows
 //! a secret past the standard library's output buffer. After each call that computes with a

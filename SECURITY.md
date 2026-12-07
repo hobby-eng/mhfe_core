@@ -12,14 +12,26 @@ Never include a real seed phrase, password, private key or wallet file.
 
 ## Secrets in memory
 
-Every secret the crate holds lives in a `protect::Secret`. On Unix and Windows a `Secret` has whole
-memory pages of its own, shared with no other data; in WebAssembly it is an ordinary heap buffer. It
-keeps a fixed size and is overwritten when it is dropped, on Unix and Windows once anything was
-written to it: pages never written still hold the zeros the system gave and are given back
-untouched. This
-covers the encoded password, the text of every phrase, the entropy and the cipher's state, each
-round's halves, message, salt, Argon2id key and mask, a BIP39 passphrase in NFKD, the BIP39 seed,
-the word numbers of a repair and what it changed, and the word indexes of a password check.
+Every secret the crate holds lives in a `protect::Secret`, the encoded password at last in one that
+a `ClosedSecret` closes between uses, as the next paragraph says. On Unix and Windows a `Secret` has
+whole memory pages of its own, shared with no other data; in WebAssembly it is an ordinary heap
+buffer. It keeps a fixed size and is overwritten when it is dropped, on Unix and Windows once
+anything was written to it: pages never written still hold the zeros the system gave and are given
+back untouched. This covers the encoded password, the text of every phrase, the entropy and the
+cipher's state, each round's halves, message, salt, Argon2id key and mask, a BIP39 passphrase in
+NFKD, the BIP39 seed, the word numbers of a repair and what it changed, and the word indexes of a
+password check.
+
+The encoded password then moves into a `ClosedSecret` of secret-protection-core, a page of its own
+that the system closes to every access between uses: on Unix, and on Windows where the page could
+not be locked, as Windows unlocks a page it closes and a locked page stays out of the page file.
+`Password::read` opens it for one call, the Argon2id call of a round, and each password asks for its
+page to be closed again when its own read returns or unwinds: a password a host keeps while it asks
+further questions, or one of several it holds, stays closed while it is not read. Reads of
+different passwords may overlap. `Password::is_closed` says whether the system closed it: not on
+Windows where the page is locked, nor where the system refused. No read of the same password may
+be made inside its own read: the lock it would take may deadlock or panic. Like a `Vec`, that page
+ends the program where the system has no memory for it.
 
 A password or passphrase is normalized (NFKD) directly into its `Secret`, so no copy of it reaches
 ordinary memory: `tests/secret_memory.rs` counts the heap allocations while this happens and finds
