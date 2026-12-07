@@ -15,8 +15,8 @@ records this crate's releases. `tests/fixtures/unicode18-ucd/` is Unicode's
 
 - Toolchain: Rust 1.100.1 from `rust-toolchain.toml`, and dprint 0.63.0 for the Markdown, JSON,
   TOML and YAML (CORE-21), with the plugins and their SHA-256 that `dprint.json` pins. No Node.js.
-  The fuzz targets in `fuzz/`, a workspace with its own lockfile, run with `nightly-2026-11-13` and
-  cargo-fuzz 0.13.2: `cargo +nightly-2026-11-13 fuzz run --fuzz-dir fuzz <target>`, with
+  The fuzz targets in `fuzz/`, a workspace with its own lockfile, run with `nightly-2026-12-06` and
+  cargo-fuzz 0.13.2: `cargo +nightly-2026-12-06 fuzz run --fuzz-dir fuzz <target>`, with
   `--target x86_64-unknown-linux-gnu` where cargo-fuzz was built for musl. Their libfuzzer-sys
   compiles libFuzzer, so `cargo xtask check`, which lints them, needs a C++ compiler.
 - The profiles built for the browser's target, `wasm/`, a workspace with its own lockfile:

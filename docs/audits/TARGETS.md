@@ -27,7 +27,7 @@ stay apart. A result belongs to the report, never to this file.
 | `x86_64-linux-android` | Built and linted; no runner tests it | Optional until a runner exists | Clippy; the tests built | An emulator. |
 | `aarch64-apple-ios` | Built and linted; no runner tests it | Optional until a runner exists | Clippy; the tests built | A signed test app on a device. |
 | `aarch64-apple-ios-sim` | Not built yet: the simulator of the iOS row, for apps tested there | Optional until CI runs it | None | The iOS simulator on a macOS runner, for the cases of the device row it can show. |
-| `x86_64-unknown-linux-gnu`, fuzzing | Test only | Required | `release.yml`: each fuzz target for 90 seconds with `nightly-2026-11-13`, cargo-fuzz 0.13.2 and AddressSanitizer | Native Linux: the fuzz targets of `fuzz/` with their own lockfile, which must stay unchanged. |
+| `x86_64-unknown-linux-gnu`, fuzzing | Test only | Required | `release.yml`: each fuzz target for 90 seconds with `nightly-2026-12-06`, cargo-fuzz 0.13.2 and AddressSanitizer | Native Linux: the fuzz targets of `fuzz/` with their own lockfile, which must stay unchanged. |
 
 Not built: 32-bit native targets, where the native engine does not compile, as suite 3 needs at
 least 2 GiB; musl; and big-endian Linux.
@@ -45,7 +45,7 @@ least 2 GiB; musl; and big-endian Linux.
   ```sh
   MHFE_CORE_SANITIZER=address ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0 \
   RUSTFLAGS=-Zsanitizer=address RUSTDOCFLAGS=-Zsanitizer=address \
-  cargo +nightly-2026-11-13 test --locked -Zbuild-std --target x86_64-unknown-linux-gnu
+  cargo +nightly-2026-12-06 test --locked -Zbuild-std --target x86_64-unknown-linux-gnu
   ```
 
   The sanitizer's `mlock` returns success without locking, so `MHFE_CORE_SANITIZER` leaves out the

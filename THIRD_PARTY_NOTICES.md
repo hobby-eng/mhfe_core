@@ -41,7 +41,7 @@ Direct dependencies, each for one need:
 - `unicode-normalization` 0.1.26, `(MIT OR Apache-2.0) AND Unicode-3.0`: Unicode 18.0.0's tables,
   for the NFKD of a password and a passphrase and the check of assigned characters.
 - `zeroize` 1.9.2, `Apache-2.0 OR MIT`: wiping.
-- `ctutils` 0.4.6, `Apache-2.0 OR MIT`: comparisons of bytes derived from a secret, with no exit at
+- `ctutils` 0.4.9, `Apache-2.0 OR MIT`: comparisons of bytes derived from a secret, with no exit at
   the first difference. `digest` already brings it, so it adds no code.
 - `secret-protection-core` 0.4.0, `MIT OR Apache-2.0`: the memory pages of secrets and of the
   Argon2id work area, the isolation of the process, the secret writer, the clearing of stacks and
@@ -53,7 +53,7 @@ Direct dependencies, each for one need:
 Crates they bring in:
 
 - `CC0-1.0`: `bitcoin_hashes` 0.14.101, `hex-conservative` 0.2.3.
-- `MIT OR Apache-2.0`, or the same two in the other order: `arrayvec` 0.7.8, `base64ct` 1.8.3,
+- `MIT OR Apache-2.0`, or the same two in the other order: `arrayvec` 0.7.9, `base64ct` 1.8.3,
   `block-buffer` 0.12.1, `cfg-if` 1.0.5, `cmov` 0.5.4, `cpufeatures` 0.3.1, `crossbeam-deque` 0.8.8,
   `crossbeam-epoch` 0.9.21, `crossbeam-utils` 0.8.23, `crypto-common` 0.2.2,
   `digest` 0.11.3, `either` 1.19.0, `enumflags2` 0.7.12 (on Linux), `hybrid-array` 0.4.15,
@@ -62,9 +62,9 @@ Crates they bring in:
 - `Zlib OR Apache-2.0 OR MIT`: `tinyvec` 1.13.3.
 - At build time only, `MIT OR Apache-2.0` or `Apache-2.0 OR MIT`: `zeroize_derive` 1.5.0,
   `enumflags2_derive` 0.7.12 and `thiserror-impl` 2.0.21 (for Linux), `proc-macro2` 1.0.107,
-  `quote` 1.0.47, `syn` 2.0.119 and 3.0.9 (3.0.9 for Linux); and `unicode-ident` 1.0.27,
+  `quote` 1.0.47, `syn` 2.0.119 and 3.0.10 (3.0.10 for Linux); and `unicode-ident` 1.0.27,
   `(MIT OR Apache-2.0) AND Unicode-3.0`.
 
-The tests also use `serde_json` 1.0.154 with the crates it brings in, under `MIT OR Apache-2.0` or
-the same two in the other order, but `memchr` 2.8.3 (`Unlicense OR MIT`) and `zmij` 1.0.23 (`MIT`);
+The tests also use `serde_json` 1.0.156 with the crates it brings in, under `MIT OR Apache-2.0` or
+the same two in the other order, but `memchr` 2.8.4 (`Unlicense OR MIT`) and `zmij` 1.0.23 (`MIT`);
 a program built on this crate does not compile them.

@@ -8,7 +8,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-libfuzzer-sys = "=0.4.10"
+libfuzzer-sys = "=0.4.13"
 mhfe-core = { path = ".." }
 # The NFKD a password's encoding and a passphrase must equal, from the tables the crate pins.
 unicode-normalization = "=0.1.26"
