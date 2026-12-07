@@ -12,15 +12,17 @@ Never include a real seed phrase, password, private key or wallet file.
 
 ## Secrets in memory
 
-Every secret the crate holds lives in a `protect::Secret`, the encoded password at last in one that
-a `ClosedSecret` closes between uses, as the next paragraph says. On Unix and Windows a `Secret` has
-whole memory pages of its own, shared with no other data; in WebAssembly it is an ordinary heap
-buffer. It keeps a fixed size and is overwritten when it is dropped, on Unix and Windows once
-anything was written to it: pages never written still hold the zeros the system gave and are given
-back untouched. This covers the encoded password, the text of every phrase, the entropy and the
-cipher's state, each round's halves, message, salt, Argon2id key and mask, a BIP39 passphrase in
-NFKD, the BIP39 seed, the word numbers of a repair and what it changed, and the word indexes of a
-password check.
+The crate holds its secrets in buffers of secret-protection-core. Most lie in a `protect::Secret`;
+the encoded password lies at last in a `ClosedSecret`, a `Secret` that the system also closes
+between uses, as the next paragraph says; the word numbers of a repair or a card lie in
+`SecretVec`s, below; and the native engine's Argon2id memory lies in a `WorkArea`, described below.
+On Unix and Windows a `Secret` has whole memory pages of its own, shared with no other data; in
+WebAssembly it is an ordinary heap buffer. It keeps a fixed size and is overwritten when it is
+dropped, on Unix and Windows once anything was written to it: pages never written still hold the
+zeros the system gave and are given back untouched. This covers the encoded password until it moves,
+the text of every phrase, the entropy and the cipher's state, each round's halves, message, salt,
+Argon2id key and mask, a BIP39 passphrase in NFKD, the BIP39 seed and the word indexes of a password
+check.
 
 The encoded password then moves into a `ClosedSecret` of secret-protection-core, a page of its own
 that the system closes to every access between uses: on Unix, and on Windows where the page could
@@ -33,15 +35,16 @@ Windows where the page is locked, nor where the system refused. No read of the s
 be made inside its own read: the lock it would take may deadlock or panic. Like a `Vec`, that page
 ends the program where the system has no memory for it.
 
-A password or passphrase is normalized (NFKD) directly into its `Secret`, so no copy of it reaches
-ordinary memory: `tests/secret_memory.rs` counts the heap allocations while this happens and finds
-none. Its pages, and those of a second `Secret` where combining marks need reordering, are asked of
-the system before a byte is written; where the system gives none, the call returns
-`Error::OutOfMemory` and the program goes on. Each typed word is read into an 8-byte buffer on the
-stack, which is wiped afterwards, and a longer word is refused without being copied. The word
-numbers of a repair or a card, and what is computed from them, lie in secret-protection-core's
-`SecretVec`s, pages of their own as a `Secret`'s are, which the crate fills with zeros before use,
-so that they are wiped when they are dropped, and
+A password or passphrase is normalized (NFKD) directly into its `Secret`. On Unix and Windows no
+copy of it reaches ordinary memory: `tests/secret_memory.rs`, a native test that CI runs on Linux,
+macOS and Windows, counts the heap allocations while this happens and finds none. In WebAssembly the
+`Secret` is itself on the heap, as said above, and no test counts there. Its pages, and those of a
+second `Secret` where combining marks need reordering, are asked of the system before a byte is
+written; where the system gives none, the call returns `Error::OutOfMemory` and the program goes on.
+Each typed word is read into an 8-byte buffer on the stack, which is wiped afterwards, and a longer
+word is refused without being copied. The word numbers of a repair or a card, and what is computed
+from them, lie in secret-protection-core's `SecretVec`s, pages of their own as a `Secret`'s are,
+which the crate fills with zeros before use, so that they are wiped when they are dropped, and
 reed-solomon-core 0.4.0 wipes the values of its own arithmetic where it makes them.
 
 The `blake2`, `hmac` and `sha2` libraries wipe their internal state when they finish. The `bip39`

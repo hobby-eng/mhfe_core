@@ -5,27 +5,41 @@
 
 use std::env::VarError;
 
-/// Whether the item at `index` of the replay belongs to this process. A value that is not Unicode
-/// is refused, never read as no share, which would replay every item.
-pub(crate) fn mine(index: usize) -> bool {
-    in_share(std::env::var("MHFE_VECTOR_SHARE"), index)
+/// The indexes of this process's items among the replay's `items`. A share that takes none is
+/// refused, so that a replay of nothing never passes, and so is a value that is not Unicode, never
+/// read as no share, which would replay every item.
+pub(crate) fn mine(items: usize) -> Vec<usize> {
+    chosen(std::env::var("MHFE_VECTOR_SHARE"), items)
 }
 
-/// Whether the item at `index` belongs to `share`, the variable as `std::env::var` reads it.
-fn in_share(share: Result<String, VarError>, index: usize) -> bool {
+/// The indexes among `items` that `share`, the variable as `std::env::var` reads it, takes.
+pub(crate) fn chosen(share: Result<String, VarError>, items: usize) -> Vec<usize> {
+    let chosen: Vec<usize> = match parsed(share) {
+        None => (0..items).collect(),
+        Some((part, parts)) => (part..items).step_by(parts).collect(),
+    };
+    assert!(
+        !chosen.is_empty(),
+        "MHFE_VECTOR_SHARE takes none of the {items} items"
+    );
+    chosen
+}
+
+/// The share `k/n` as `(k, n)`, or `None` without one.
+fn parsed(share: Result<String, VarError>) -> Option<(usize, usize)> {
     let share = match share {
         Ok(share) => share,
-        Err(VarError::NotPresent) => return true,
+        Err(VarError::NotPresent) => return None,
         Err(VarError::NotUnicode(share)) => {
             panic!("MHFE_VECTOR_SHARE must be k/n with k < n, not {share:?}")
         }
     };
-    let (part, parts) = share
+    let share = share
         .split_once('/')
         .and_then(|(part, parts)| Some((part.parse::<usize>().ok()?, parts.parse::<usize>().ok()?)))
         .filter(|&(part, parts)| parts > 0 && part < parts)
         .unwrap_or_else(|| panic!("MHFE_VECTOR_SHARE must be k/n with k < n, not {share:?}"));
-    index % parts == part
+    Some(share)
 }
 
 #[cfg(test)]
@@ -37,19 +51,30 @@ mod tests {
 
     #[test]
     fn without_a_share_every_item_is_replayed() {
-        assert!((0..20).all(|index| in_share(Err(VarError::NotPresent), index)));
+        assert_eq!(
+            chosen(Err(VarError::NotPresent), 20),
+            (0..20).collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn the_shares_of_a_count_take_every_item_once() {
         for parts in 1..=5 {
-            for index in 0..40 {
-                let takers = (0..parts)
-                    .filter(|part| in_share(Ok(format!("{part}/{parts}")), index))
-                    .collect::<Vec<_>>();
-                assert_eq!(takers, [index % parts], "item {index} of {parts} shares");
-            }
+            let mut taken: Vec<usize> = (0..parts)
+                .flat_map(|part| chosen(Ok(format!("{part}/{parts}")), 40))
+                .collect();
+            taken.sort_unstable();
+            assert_eq!(taken, (0..40).collect::<Vec<_>>(), "{parts} shares");
         }
+    }
+
+    #[test]
+    fn a_share_that_takes_no_item_is_refused() {
+        for (share, items) in [("38/39", 38), ("1/2", 1), ("0/1", 0)] {
+            let refused = catch_unwind(|| chosen(Ok(share.to_owned()), items));
+            assert!(refused.is_err(), "{share} of {items} items passed");
+        }
+        assert!(catch_unwind(|| chosen(Err(VarError::NotPresent), 0)).is_err());
     }
 
     #[test]
@@ -58,14 +83,14 @@ mod tests {
             "", "1", "1/", "/2", "a/2", "1/b", "2/2", "3/2", "0/0", "-1/2", " 1/2", "1/2 ", "1/2/3",
         ];
         for share in malformed {
-            let refused = catch_unwind(|| in_share(Ok(share.to_owned()), 0));
+            let refused = catch_unwind(|| parsed(Ok(share.to_owned())));
             assert!(refused.is_err(), "{share:?} was read as a share");
         }
     }
 
     #[test]
     fn a_share_that_is_not_unicode_is_refused() {
-        let refused = catch_unwind(|| in_share(Err(VarError::NotUnicode(not_unicode())), 0));
+        let refused = catch_unwind(|| parsed(Err(VarError::NotUnicode(not_unicode()))));
         assert!(refused.is_err());
     }
 

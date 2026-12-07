@@ -28,6 +28,8 @@ Same specification 0.7.0, same containers, readings, repair words and check word
 
 - Rust 1.100.1, and `windows-sys` 0.101 in the Windows tests, the version secret-protection-core
   uses.
+- The full-cost replay refuses a `MHFE_VECTOR_SHARE` that takes none of its items, or that is not
+  Unicode, and says how many items it reproduced.
 - The lock-limit tests lower the hard limit too, as secret-protection-core raises the soft one to
   it, and the allocation test lets secret-protection-core reserve its list of kept pages first.
 - The `phrase` fuzz target also passes every input to `Phrase::from_entropy`, which must make a

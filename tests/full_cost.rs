@@ -57,32 +57,64 @@ fn native(record: &serde_json::Value) -> NativeArgon2 {
     NativeArgon2::new(corpus::work_of(record).memory_kib()).unwrap()
 }
 
+/// An item of the replay: a transcript with its suite, or a recovery case.
+enum Item {
+    Transcript(serde_json::Value, Suite),
+    RecoveryCase(serde_json::Value),
+}
+
+/// The items of the replay in their order: the transcripts of both suites, then their recovery
+/// cases.
+fn items() -> Vec<Item> {
+    let mut items = Vec::new();
+    for (folder, suite) in SUITES {
+        let transcripts = corpus::transcripts(folder).into_iter();
+        items.extend(transcripts.map(|transcript| Item::Transcript(transcript, suite)));
+    }
+    for (folder, _) in SUITES {
+        items.extend(
+            corpus::recovery_cases(folder)
+                .into_iter()
+                .map(Item::RecoveryCase),
+        );
+    }
+    items
+}
+
 #[test]
 #[ignore = "full-size Argon2id: hours for both suites"]
 fn every_transcript_and_recovery_case_is_reproduced_at_full_cost() {
-    // The transcripts, then the recovery cases, in one count, of which this process takes its
-    // share.
-    let mut item = 0;
-    for (folder, suite) in SUITES {
-        for transcript in corpus::transcripts(folder) {
-            if vector_share::mine(item) {
+    let items = items();
+    // This process's share of the items, which is refused when it takes none.
+    let mine = vector_share::mine(items.len());
+    for &index in &mine {
+        match &items[index] {
+            Item::Transcript(transcript, suite) => {
                 let engine = Compared {
                     native: native(&transcript["inputs"]),
-                    recorded: RecordedKeys::of(&transcript),
+                    recorded: RecordedKeys::of(transcript),
                 };
-                corpus::replay(&transcript, suite, engine);
-                println!("{}: reproduced", text(&transcript, "name"));
+                corpus::replay(transcript, *suite, engine);
+                println!("{}: reproduced", text(transcript, "name"));
             }
-            item += 1;
+            Item::RecoveryCase(case) => {
+                corpus::recover(case, native(case));
+                println!("{}: reproduced", text(case, "name"));
+            }
         }
     }
-    for (folder, _) in SUITES {
-        for case in corpus::recovery_cases(folder) {
-            if vector_share::mine(item) {
-                corpus::recover(&case, native(&case));
-                println!("{}: reproduced", text(&case, "name"));
-            }
-            item += 1;
-        }
-    }
+    println!("{} of the {} items reproduced", mine.len(), items.len());
+}
+
+/// The two shares that vectors.yml runs at once each take half of the items, and together every
+/// item once.
+#[test]
+fn the_shares_of_the_vector_workflow_take_every_item_once() {
+    let items = items().len();
+    let first = vector_share::chosen(Ok("0/2".to_owned()), items);
+    let second = vector_share::chosen(Ok("1/2".to_owned()), items);
+    assert_eq!((first.len(), second.len()), (items.div_ceil(2), items / 2));
+    let mut taken = [first, second].concat();
+    taken.sort_unstable();
+    assert_eq!(taken, (0..items).collect::<Vec<_>>());
 }
