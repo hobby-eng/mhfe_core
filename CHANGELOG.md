@@ -28,6 +28,8 @@ Same specification 0.7.0, same containers, readings, repair words and check word
 
 - Rust 1.100.1, and `windows-sys` 0.101 in the Windows tests, the version secret-protection-core
   uses.
+- The tests and the checks built for a browser's target use `serde_json` 1.0.157, which fixes
+  RUSTSEC-2026-0649 and RUSTSEC-2026-0650; a program built on this crate does not compile it.
 - The full-cost replay refuses a `MHFE_VECTOR_SHARE` that takes none of its items, or that is not
   Unicode, and says how many items it reproduced.
 - The lock-limit tests lower the hard limit too, as secret-protection-core raises the soft one to

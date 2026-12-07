@@ -65,6 +65,6 @@ Crates they bring in:
   `quote` 1.0.47, `syn` 2.0.119 and 3.0.10 (3.0.10 for Linux); and `unicode-ident` 1.0.27,
   `(MIT OR Apache-2.0) AND Unicode-3.0`.
 
-The tests also use `serde_json` 1.0.156 with the crates it brings in, under `MIT OR Apache-2.0` or
+The tests also use `serde_json` 1.0.157 with the crates it brings in, under `MIT OR Apache-2.0` or
 the same two in the other order, but `memchr` 2.8.4 (`Unlicense OR MIT`) and `zmij` 1.0.23 (`MIT`);
 a program built on this crate does not compile them.

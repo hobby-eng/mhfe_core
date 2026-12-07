@@ -12,7 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 mhfe-core = { path = ".." }
 # Reads the vectors, as the tests do.
-serde_json = "=1.0.156"
+serde_json = "=1.0.157"
 
 [lints.rust]
 unsafe_code = "deny"
