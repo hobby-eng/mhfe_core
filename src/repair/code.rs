@@ -13,12 +13,9 @@
 use reed_solomon_core::{CyclicWords, Field};
 
 use super::{Card, zeros};
-use crate::packing::STATE_WORDS;
 
 /// The most repair words a card has.
-pub(super) const MAX_PARITY: usize = Card::SIZES[Card::SIZES.len() - 1];
-/// The most symbols of a codeword: a 24-word container and the most repair words.
-pub(super) const MAX_SYMBOLS: usize = STATE_WORDS + MAX_PARITY;
+const MAX_PARITY: usize = Card::SIZES[Card::SIZES.len() - 1];
 /// The working room of a repair with the most repair words.
 const ROOM: usize = CyclicWords::room(MAX_PARITY);
 /// The power of alpha that is the first root of g(x).
@@ -52,27 +49,10 @@ fn with_code<T>(data: usize, parity: usize, work: impl FnOnce(&CyclicWords<'_>) 
     reason = "word numbers are below 2,048, elements of GF(2^11), and the counts are the code's"
 )]
 pub(super) fn parity(data: &[u16], parity: &mut [u16]) {
-    let mut symbols = zeros::<[u8; 2]>(data.len());
-    for (bytes, symbol) in symbols.iter_mut().zip(data) {
-        *bytes = symbol.to_be_bytes();
-    }
-    let k = parity.len();
-    let mut written = zeros::<[u8; 2]>(k);
-    let mut remainder = zeros(k);
-    with_code(data.len(), k, |code| {
-        // Where the bytes lie, not the bytes: views of the pages above.
-        let mut views = symbols.iter().map(<[u8; 2]>::as_slice);
-        let sources: [&[u8]; MAX_SYMBOLS] =
-            std::array::from_fn(|_| views.next().unwrap_or_default());
-        let mut views = written.iter_mut().map(<[u8; 2]>::as_mut_slice);
-        let mut outputs: [&mut [u8]; MAX_PARITY] =
-            std::array::from_fn(|_| views.next().unwrap_or_default());
-        code.encode(&sources[..data.len()], &mut outputs[..k], &mut remainder)
+    with_code(data.len(), parity.len(), |code| {
+        code.encode_word(data, parity)
     })
     .expect("a card's data is a word of the code");
-    for (symbol, bytes) in parity.iter_mut().zip(written.iter()) {
-        *symbol = u16::from_be_bytes(*bytes);
-    }
 }
 
 /// Writes into `corrected` the repair of `received`, whose `unreadable` positions, in rising

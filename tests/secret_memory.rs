@@ -106,6 +106,10 @@ fn run(name: &str, check: fn()) {
 #[cfg(any(unix, windows))]
 fn encoding_a_password_and_deriving_a_seed_take_nothing_from_the_heap() {
     let phrase = Phrase::from_entropy(&[0; 32]).unwrap();
+    // secret-protection-core keeps the wiped page of a dropped secret for the next one, in a list
+    // of page addresses it reserves on the heap once, at the first such drop: no secret byte. A
+    // secret made and dropped first takes that reservation out of the count.
+    drop(Secret::with_capacity(1));
     // An ASCII text, and one that NFKD decomposes (a ligature, a Hangul syllable, a starter that
     // decomposes into non-starters) and puts in canonical order, as a password and as a BIP39
     // passphrase.
@@ -150,14 +154,14 @@ fn the_work_area_lies_on_pages_of_its_own() {
     let engine = NativeArgon2::new(AREA_KIB).unwrap();
     // Unix locks the area when RLIMIT_MEMLOCK holds all of its pages, and then each thread's stack
     // of 512 KiB while it holds that too: the engine is locked when the limit holds all of them.
-    // Windows locks the area once the working set grew by its size, which the process of a user
-    // may ask for, but its threads have ordinary stacks.
+    // Windows locks the area and each stack once the working set grew by their size, which the
+    // process of a user may ask for.
     #[cfg(unix)]
     let area = u64::try_from(bytes).unwrap();
     #[cfg(unix)]
     let lockable = lock_limit() >= area + 4 * (512 << 10);
     #[cfg(not(unix))]
-    let lockable = false;
+    let lockable = true;
     if lock_is_real() {
         assert_eq!(engine.is_locked(), lockable);
     }
@@ -341,21 +345,15 @@ mod linux {
         }
     }
 
-    /// At a limit that holds the work area and not the threads' stacks, the engine says it is not
-    /// locked because of its stacks alone, as its area's mapping is locked. Only the soft limit
-    /// comes down, so that the lock-limit test can raise it again.
+    /// The lock limit that holds the work area and one page more, not the threads' stacks.
+    fn area_lock_limit(page: u64) -> u64 {
+        (u64::from(super::AREA_KIB) * 1024).next_multiple_of(page) + page
+    }
+
+    /// At [`area_lock_limit`], the engine says it is not locked because of its stacks alone, as
+    /// its area's mapping is locked.
     fn engine_unlocked_by_its_stacks(page: u64) {
         let area = (super::AREA_KIB as usize * 1024).next_multiple_of(page as usize);
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: getrlimit writes the struct, and setrlimit reads it; it lives for both calls.
-        unsafe {
-            assert_eq!(libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit), 0);
-            limit.rlim_cur = area as u64 + page;
-            assert_eq!(libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit), 0);
-        }
         let before = mappings();
         let engine = mhfe_core::NativeArgon2::new(super::AREA_KIB).unwrap();
         work_area_is_marked(&before, area, Some(true));
@@ -422,14 +420,21 @@ mod linux {
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
         let public = vec![0x5a; page as usize + 1];
         let highest = super::lock_limit().min(HIGHEST_LOCK_LIMIT);
-        engine_unlocked_by_its_stacks(page);
+        assert!(
+            highest >= area_lock_limit(page),
+            "the lock limit holds no work area"
+        );
         for pages in (0..=highest / page).rev() {
+            // The hard limit comes down too: secret-protection-core raises a soft one to it.
             let limit = libc::rlimit {
                 rlim_cur: pages * page,
                 rlim_max: pages * page,
             };
             // SAFETY: setrlimit reads the struct, which lives for the call.
             assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit) }, 0);
+            if pages * page == area_lock_limit(page) {
+                engine_unlocked_by_its_stacks(page);
+            }
             let mut secret = Secret::with_capacity(public.len());
             secret.push(&public).unwrap();
             assert_eq!(secret.as_bytes(), public, "{pages} pages");

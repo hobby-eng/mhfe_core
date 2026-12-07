@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+Same specification 0.7.0, same containers, readings, repair words and check words as 0.4.0.
+
+### Library
+
+- `protect` is secret-protection-core 0.4.0, which this crate requires exactly, and Rust 1.100 or
+  newer is needed. Its changelog says what changed in the types `protect` passes on.
+- The NFKD of a password and of a BIP39 passphrase is secret-protection-core's `Nfkd` (its feature
+  `nfkd`), the code this crate had, which now also clears the stack after it. This crate keeps
+  `unicode-normalization` at 0.1.26, so both use Unicode 18.0.0's tables.
+- On Windows the four threads of the native Argon2id engine run on secret-protection-core's
+  protected stacks too: committed, locked and kept out of error reports before a lane runs, and
+  overwritten when it ends. `NativeArgon2::is_locked` and `is_out_of_dumps` can now be true there.
+- Inside the strict work of secret-protection-core (`strict`), every stack of the engine has at
+  least what that work requires; an engine that cannot have one is refused.
+- The repair words come from reed-solomon-core 0.4.0, which computes a card's words in numbers
+  (`CyclicWords::encode_word`): the word numbers no longer pass through a copy in bytes.
+
+### Repository
+
+- Rust 1.100.1, and `windows-sys` 0.101 in the Windows tests, the version secret-protection-core
+  uses.
+- The lock-limit tests lower the hard limit too, as secret-protection-core raises the soft one to
+  it, and the allocation test lets secret-protection-core reserve its list of kept pages first.
+
 ## 0.4.0 (2026-11-30)
 
 Same specification 0.7.0, same containers, readings, repair words and check words as 0.3.0.

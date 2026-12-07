@@ -8,7 +8,8 @@ use std::fmt;
 use unicode_normalization::UNICODE_VERSION;
 use unicode_normalization::char::is_public_assigned;
 
-use crate::nfkd::Nfkd;
+use secret_protection_core::Nfkd;
+
 use crate::protect::Secret;
 use crate::{Error, stack};
 
@@ -160,6 +161,34 @@ mod tests {
                 u32::from(character)
             );
         }
+    }
+
+    /// Unicode 18.0.0's NormalizationTest.txt: for every line, c5 is the NFKD of each of c1 to c5,
+    /// as secret-protection-core's NFKD writes it with the tables this crate pins.
+    #[test]
+    fn every_line_of_the_unicode_normalization_test_holds() {
+        let nfkd = |text: &str| Nfkd::of(text).write().unwrap().as_bytes().to_vec();
+        let lines = crate::test_support::NORMALIZATION_TEST
+            .lines()
+            .filter(|line| !line.starts_with(['#', '@']) && !line.is_empty());
+        let mut checked = 0;
+        for line in lines {
+            let columns: Vec<String> = line
+                .split(';')
+                .take(5)
+                .map(|column| {
+                    column
+                        .split(' ')
+                        .map(|hex| char::from_u32(u32::from_str_radix(hex, 16).unwrap()).unwrap())
+                        .collect()
+                })
+                .collect();
+            for column in &columns {
+                assert_eq!(nfkd(column), columns[4].as_bytes(), "{line}");
+            }
+            checked += 1;
+        }
+        assert!(checked > 20_000, "{checked} lines");
     }
 
     #[test]

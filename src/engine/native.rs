@@ -1,19 +1,15 @@
 //! Argon2id on RustCrypto's `argon2`, with one work area for every round and four threads of its
-//! own, on protected stacks where the system has them, which it leaves clean after every call. On
-//! Unix a thread of its own starts each of the four and waits for it, eight threads in all.
+//! own, on protected stacks, which it leaves clean after every call. A thread of its own starts
+//! each of the four and waits for it, eight threads in all.
 
-#[cfg(unix)]
 use std::io;
-#[cfg(unix)]
 use std::sync::{Mutex, PoisonError, mpsc};
 
 use argon2::{Algorithm, Argon2, Block, Params, Version};
-#[cfg(unix)]
-use rayon::ThreadBuilder;
-use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
-#[cfg(unix)]
-use secret_protection_core::{StackError, run_on_protected_stack};
-use secret_protection_core::{StackProperties, WorkArea};
+use rayon::{ThreadBuilder, ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
+use secret_protection_core::{
+    Guarantee, StackError, StackProperties, WorkArea, run_on_protected_stack, strict_required,
+};
 
 use super::{Argon2Engine, KEY_BYTES, SALT_BYTES};
 use crate::{Error, stack};
@@ -31,21 +27,14 @@ compile_error!("the native Argon2id engine needs Unix or Windows");
 /// Argon2id lanes, fixed by the specification, and as many threads to run them.
 const LANES: u32 = 4;
 
-/// The protected stack of each thread, locked where the system allows: far above what a lane and
+/// The protected stack of each lane, locked where the system allows: far above what a lane and
 /// the 128 KiB that [`secret_protection_core::clear_stack`] overwrites take, while the four of
 /// them, 2 MiB, fit Linux's default lock limit of 8 MiB.
-#[cfg(unix)]
 const LANE_STACK_BYTES: usize = 512 * 1024;
 /// The stack of the thread that starts a lane's thread on its protected stack and then waits for
 /// it: none of the work runs there.
-#[cfg(unix)]
 const STARTER_STACK_BYTES: usize = 64 * 1024;
-/// The stack of each thread where secret-protection-core gives no protected one: std's default, far
-/// above the 128 KiB that [`secret_protection_core::clear_stack`] overwrites.
-#[cfg(windows)]
-const THREAD_STACK_BYTES: usize = 2 * 1024 * 1024;
 /// What a lane's stack is asked for first: locked, out of core dumps and out of child processes.
-#[cfg(unix)]
 const EVERY_PROTECTION: StackProperties = StackProperties {
     locked: true,
     out_of_dumps: true,
@@ -60,12 +49,12 @@ const ARGON2_INCORRECT_PARAMETER: i32 = -25;
 
 /// RustCrypto's Argon2id, its four lanes on four threads of its own, the engine of every native
 /// build. Its work area lies on memory pages of its own, kept out of core dumps and out of a child
-/// process where the system allows it. On Unix each thread runs on a stack of
-/// secret-protection-core's, of pages of its own, as protected as the system allows and wiped when
-/// the thread ends, started and waited for by a thread of its own that does none of the work, so
-/// that the engine has eight threads there; no process may `fork` while an engine lives. Windows has no such stack: there
-/// the threads run on ordinary ones, which may reach the page file and an error report. After
-/// every call the area is wiped and each thread overwrites its stack.
+/// process where the system allows it. Each thread runs on a protected stack of
+/// secret-protection-core's, as protected as the system allows: on Unix pages of its own, wiped
+/// when the thread ends; on Windows a stack that the thread commits, locks and keeps out of error
+/// reports before its lane runs and overwrites when it ends. A thread of its own that does none of
+/// the work starts and waits for each, so that the engine has eight threads; no process may `fork`
+/// while an engine lives. After every call the area is wiped and each thread overwrites its stack.
 pub struct NativeArgon2 {
     work_area: WorkArea,
     threads: ThreadPool,
@@ -74,12 +63,13 @@ pub struct NativeArgon2 {
 }
 
 impl NativeArgon2 {
-    /// Reserves `memory_kib` KiB once, for every call, and starts the four threads; a call with
-    /// more memory is [`Error::OutOfMemory`], as are 0 KiB and a reservation the system refuses,
-    /// and a thread it refuses is [`Error::Argon2Failed`]. The host encodes the password first, so
-    /// that a refused one costs no reservation. It estimates no free memory: a reservation the
-    /// system grants can still end the process when it is used (overcommit; the OOM or low-memory
-    /// killer, jetsam), so the host checks free memory before (the specification's "Resources").
+    /// Reserves `memory_kib` KiB once, for every call, and starts the eight threads, the four lanes
+    /// and the four that start them; a call with more memory is [`Error::OutOfMemory`], as are
+    /// 0 KiB and a reservation the system refuses, and a thread it refuses is
+    /// [`Error::Argon2Failed`]. The host encodes the password first, so that a refused one costs no
+    /// reservation. It estimates no free memory: a reservation the system grants can still end the
+    /// process when it is used (overcommit; the OOM or low-memory killer, jetsam), so the host
+    /// checks free memory before (the specification's "Resources").
     ///
     /// The threads start here, so a host calls [`crate::protect::Isolation::enter`] first: it
     /// needs a process of one thread to hold for the whole process, and the threads inherit it
@@ -89,10 +79,12 @@ impl NativeArgon2 {
     ///
     /// The area is locked where the system lets all of it be locked, which also commits it: on
     /// Linux, Android, macOS and iOS when RLIMIT_MEMLOCK is at least its size, on Windows when
-    /// `VirtualLock` takes it after the working set was asked to grow by its size. On Unix each
-    /// thread's stack of 512 KiB is locked where the limit holds it too, and asked to be out of
-    /// core dumps and child processes; a stack the system protects less still runs its lane, and
-    /// the queries below say so.
+    /// `VirtualLock` takes it after the working set was asked to grow by its size. Each lane's
+    /// stack of 512 KiB is locked where the limit holds it too, and asked to be out of core dumps,
+    /// on Windows out of error reports, and out of child processes; a stack the system protects
+    /// less still runs its lane, and the queries below say so. In secret-protection-core's strict
+    /// work, every stack has at least what that work requires, else the engine is refused as a
+    /// thread the system refused.
     pub fn new(memory_kib: u32) -> Result<Self, Error> {
         // An area of no memory is refused before anything is reserved or started.
         if memory_kib == 0 {
@@ -116,14 +108,14 @@ impl NativeArgon2 {
     }
 
     /// Whether the system keeps the work area and the stacks of the threads in memory, never in
-    /// swap. False on Windows, whose threads have ordinary stacks.
+    /// swap.
     pub fn is_locked(&self) -> bool {
         self.work_area.is_locked() && self.stacks.locked
     }
 
     /// Whether all of the work area and the stacks of the threads are left out of core dumps: on
-    /// Linux and Android. Apple's systems leave out no single pages, and Windows, whose threads
-    /// have ordinary stacks, only the area, as far as the 512 registrations a process has reach.
+    /// Linux and Android, and on Windows out of error reports, as far as the 512 registrations a
+    /// process has reach. Apple's systems leave out no single pages.
     pub fn is_out_of_dumps(&self) -> bool {
         self.work_area.is_out_of_dumps() && self.stacks.out_of_dumps
     }
@@ -192,13 +184,13 @@ impl Argon2Engine for NativeArgon2 {
 /// The pool of the four lanes, and what protects the stack of every thread, at least. A pool of its
 /// own: the global one would take a thread per processor and outlive the engine. An explicit
 /// number of threads and their own stacks leave RAYON_NUM_THREADS and RUST_MIN_STACK without a say.
-#[cfg(unix)]
 fn lanes() -> Result<(ThreadPool, StackProperties), ThreadPoolBuildError> {
+    let floor = strict_floor();
     let mut stacks = EVERY_PROTECTION;
     let threads = ThreadPoolBuilder::new()
         .num_threads(LANES as usize)
         .spawn_handler(|lane| {
-            let has = start_lane(lane)?;
+            let has = start_lane(lane, floor)?;
             stacks = StackProperties {
                 locked: stacks.locked && has.locked,
                 out_of_dumps: stacks.out_of_dumps && has.out_of_dumps,
@@ -210,39 +202,39 @@ fn lanes() -> Result<(ThreadPool, StackProperties), ThreadPoolBuildError> {
     Ok((threads, stacks))
 }
 
-/// As on Unix, with ordinary stacks: secret-protection-core gives no protected one on Windows,
-/// where a child process still gets none of them, having an address space of its own.
-#[cfg(windows)]
-fn lanes() -> Result<(ThreadPool, StackProperties), ThreadPoolBuildError> {
-    let threads = ThreadPoolBuilder::new()
-        .num_threads(LANES as usize)
-        .stack_size(THREAD_STACK_BYTES)
-        .build()?;
-    let stacks = StackProperties {
-        out_of_children: true,
-        ..StackProperties::default()
-    };
-    Ok((threads, stacks))
+/// What every lane's stack must have: what the strict work of secret-protection-core that makes
+/// the engine requires, nothing outside such work. A lane's thread is not part of that work, so the
+/// thread that makes the engine reads it for them.
+fn strict_floor() -> StackProperties {
+    let required = strict_required();
+    StackProperties {
+        locked: required.contains(&Guarantee::Locked),
+        out_of_dumps: required.contains(&Guarantee::OutOfDumps),
+        out_of_children: required.contains(&Guarantee::OutOfChildren),
+    }
 }
 
-/// Starts `lane` on a protected stack, from a thread that waits for it to end, and returns what
-/// protects that stack once the lane runs, so that the pool is built only on lanes that run.
-#[cfg(unix)]
-fn start_lane(lane: ThreadBuilder) -> io::Result<StackProperties> {
+/// Starts `lane` on a protected stack that has at least `floor`, from a thread that waits for it
+/// to end, and returns what protects that stack once the lane runs, so that the pool is built only
+/// on lanes that run.
+fn start_lane(lane: ThreadBuilder, floor: StackProperties) -> io::Result<StackProperties> {
     let (started, start) = mpsc::channel();
     std::thread::Builder::new()
         .stack_size(STARTER_STACK_BYTES)
-        .spawn(move || run_lane(lane, &started))?;
+        .spawn(move || run_lane(lane, floor, &started))?;
     start
         .recv()
         .unwrap_or_else(|_| Err(io::Error::other("a lane ended before it ran")))
 }
 
 /// Runs `lane` on a stack with every protection, else with those the system gave the first one,
-/// else with none required, and sends what was required, which the stack has, before the lane
-/// runs; an error is sent instead when there is no such stack or thread.
-#[cfg(unix)]
-fn run_lane(lane: ThreadBuilder, started: &mpsc::Sender<io::Result<StackProperties>>) {
+/// else with `floor` alone, never with less than `floor`, and sends what was required, which the
+/// stack has, before the lane runs; an error is sent instead when there is no such stack or thread.
+fn run_lane(
+    lane: ThreadBuilder,
+    floor: StackProperties,
+    started: &mpsc::Sender<io::Result<StackProperties>>,
+) {
     // A refused stack hands the work back unrun, and the lane goes to the next one.
     let lane = Mutex::new(Some(lane));
     let run = |required: StackProperties| {
@@ -256,8 +248,12 @@ fn run_lane(lane: ThreadBuilder, started: &mpsc::Sender<io::Result<StackProperti
         })
     };
     let ran = match run(EVERY_PROTECTION) {
-        Err(StackError::NotProtected(has)) => match run(has) {
-            Err(StackError::NotProtected(_)) => run(StackProperties::default()),
+        Err(StackError::NotProtected(has)) => match run(StackProperties {
+            locked: has.locked || floor.locked,
+            out_of_dumps: has.out_of_dumps || floor.out_of_dumps,
+            out_of_children: has.out_of_children || floor.out_of_children,
+        }) {
+            Err(StackError::NotProtected(_)) => run(floor),
             ran => ran,
         },
         ran => ran,

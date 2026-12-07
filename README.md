@@ -112,7 +112,7 @@ A program that shows a 24-word reading to a person also runs the wallet check on
 `wallet_check::Seed::derive` with the passphrase they type or the empty one, and reports its result
 (REC-3 of the specification), as the container does not say whether the phrase was made with it.
 
-You need Rust 1.99 or later. A native build needs a 64-bit target; in WebAssembly, which is 32-bit,
+You need Rust 1.100 or later. A native build needs a 64-bit target; in WebAssembly, which is 32-bit,
 your program supplies Argon2id itself. No C compiler is needed. The tests run on Linux (x86-64 and
 ARM64), macOS (Apple silicon and Intel), Windows (MSVC and GNU) and WebAssembly (WASI, and the
 profiles built for a browser's target, in Wasmtime); Android and iOS builds are compiled and linted,

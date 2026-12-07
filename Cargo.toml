@@ -1,8 +1,8 @@
 [package]
 name = "mhfe-core"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.99"
+rust-version = "1.100"
 authors = ["Sergei Semenov"]
 description = "Experimental Memory-Hard Feistel Encryption for BIP39 mnemonics: suites 3 and 4 and their profiles"
 repository = "https://github.com/hobby-eng/mhfe_core"
@@ -29,22 +29,23 @@ hmac = { version = "0.13", features = ["zeroize"] }
 # The verifier and the wallet-check digest.
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 # Not a caret: its tables are part of the protocol, and the specification pins Unicode 18.0.0,
-# which 0.1.26 holds and a later 0.1.x may replace.
+# which 0.1.26 holds and a later 0.1.x may replace. It holds secret-protection-core's NFKD to the
+# same tables.
 unicode-normalization = { version = ">=0.1.26, <0.1.27", default-features = false }
 zeroize = "1.9"
 # Comparisons of bytes derived from a secret, with no exit at the first difference; digest already
 # brings it.
 ctutils = "0.4"
 # Pages for secrets and for the work area of Argon2id, the isolation of the process, the secret
-# writer and the clearing of stacks after secret work: `protect` passes its `Secret`,
-# `SecretError`, `Isolation` and `write_secret` on. Exact, not a caret: the safety of every secret
-# rests on it, so a new version of it reaches the programs that use this crate only with a release
-# of this crate tested with it.
-secret-protection-core = "=0.3.1"
+# writer, the clearing of stacks after secret work and the NFKD of a password or passphrase written
+# straight into a `Secret` (`nfkd`): `protect` passes its `Secret`, `SecretError`, `Isolation` and
+# `write_secret` on. Exact, not a caret: the safety of every secret rests on it, so a new version of
+# it reaches the programs that use this crate only with a release of this crate tested with it.
+secret-protection-core = { version = "=0.4.0", features = ["nfkd"] }
 # The code of the repair words, MHFE-REPAIR-1: the cyclic Reed–Solomon code over GF(2^11), one
 # card a word, on the caller's memory (`CyclicWords`). Its default feature `protect` clears the
 # stack after its calls through the same secret-protection-core. Exact, not a caret, as above.
-reed-solomon-core = "=0.3.0"
+reed-solomon-core = "=0.4.0"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Argon2id for the native engine; a WebAssembly host supplies its own. Exact, not a caret: every tag
@@ -63,7 +64,7 @@ serde_json = "1"
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",

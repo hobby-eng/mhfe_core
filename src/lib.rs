@@ -13,9 +13,9 @@
 //! [`password_check`], a password of EFF words with a check word.
 //!
 //! Native builds compute Argon2id with RustCrypto's `argon2` on four threads of their own,
-//! `NativeArgon2`, at every memory level from 0 to 21, and only on 64-bit targets; on Unix each
-//! runs on a protected stack of secret-protection-core's, started and waited for by a thread of its
-//! own that does none of the work, so that the engine has eight threads there. A WebAssembly
+//! `NativeArgon2`, at every memory level from 0 to 21, and only on 64-bit targets; each runs on a
+//! protected stack of secret-protection-core's, started and waited for by a thread of its own that
+//! does none of the work, so that the engine has eight threads. A WebAssembly
 //! build has no engine of its own: the host implements [`Argon2Engine`] and refuses the levels it
 //! cannot reach when it is made, as a 32-bit WebAssembly host does above level 0.
 //!
@@ -88,7 +88,6 @@ mod cipher;
 mod engine;
 mod error;
 mod feistel;
-mod nfkd;
 mod packing;
 mod password;
 pub mod password_check;

@@ -25,10 +25,10 @@ use std::fmt;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
-use crate::nfkd::Nfkd;
 use crate::packing::{STATE_BYTES, STATE_WORDS};
 use crate::protect::Secret;
 use crate::{Error, Phrase, stack};
+use secret_protection_core::Nfkd;
 
 /// The domain tag, which keeps the check apart from every other hash of the seed.
 const DOMAIN: &[u8] = b"MHFE-WALLET-CHECK-SEED-1";

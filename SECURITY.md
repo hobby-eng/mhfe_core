@@ -30,7 +30,7 @@ stack, which is wiped afterwards, and a longer word is refused without being cop
 numbers of a repair or a card, and what is computed from them, lie in secret-protection-core's
 `SecretVec`s, pages of their own as a `Secret`'s are, which the crate fills with zeros before use,
 so that they are wiped when they are dropped, and
-reed-solomon-core 0.3.0 wipes the values of its own arithmetic where it makes them.
+reed-solomon-core 0.4.0 wipes the values of its own arithmetic where it makes them.
 
 The `blake2`, `hmac` and `sha2` libraries wipe their internal state when they finish. The `bip39`
 library does not: when it reads or writes a phrase or computes a seed, its intermediate values stay
@@ -55,17 +55,17 @@ therefore overwrites 128 KiB of its stack, and the thread that held H0 starts ab
 the hash. A test on Linux shows that no block of a call stays on those stacks. Measured on x86-64,
 the code writes about 11 KiB deep in a release build and 89 KiB in an unoptimized one.
 
-On Unix each of these threads runs on a stack of secret-protection-core's
-(`run_on_protected_stack`): 512 KiB of pages of its own, asked to be locked, out of core dumps and
-out of child processes, and wiped when the thread ends with the engine. Four of them lock 2 MiB,
-within Linux's default limit of 8 MiB. A stack the system protects less, as under a lower lock
-limit, still runs its lane, and `NativeArgon2::is_locked`, `is_out_of_dumps` and
-`is_out_of_children` answer for the work area and the stacks together. Apple's systems leave no
-single pages out of core dumps, so there only the process's isolation keeps the stacks out of a
-dump. No process may `fork` while an engine lives. Windows has no such stack: its threads run on
-ordinary stacks, which can reach the page file and an error report, so `is_locked` and
-`is_out_of_dumps` are false there. A test on Linux reads the stack of each thread in
-`/proc/self/smaps`.
+Each of these threads runs on a stack of secret-protection-core's (`run_on_protected_stack`) of
+512 KiB, asked to be locked, out of core dumps and out of child processes: on Unix pages of its
+own, wiped when the thread ends with the engine; on Windows a stack that the thread commits, locks
+and keeps out of error reports before its lane runs, and overwrites when it ends. Four of them lock
+2 MiB, within Linux's default limit of 8 MiB. A stack the system protects less, as under a lower
+lock limit, still runs its lane, and `NativeArgon2::is_locked`, `is_out_of_dumps` and
+`is_out_of_children` answer for the work area and the stacks together. Inside the strict work of
+secret-protection-core (`strict`), each stack has at least what that work requires, else the
+engine is refused. Apple's systems leave no single pages out of core dumps, so there only the
+process's isolation keeps the stacks out of a dump. No process may `fork` while an engine lives. A
+test on Linux reads the stack of each thread in `/proc/self/smaps`.
 
 The Argon2id work area, 2 GiB or more, lies on pages of its own. They are left out of core dumps on
 Linux, Android and Windows, and out of a child process on Linux, Android, macOS and iOS. Windows
@@ -117,9 +117,9 @@ effort, and the engine that compiles WebAssembly may still branch on a byte.
 ## Each system
 
 `protect::Secret`, `protect::Isolation::enter()` and `protect::write_secret` are those of
-[secret-protection-core](https://github.com/hobby-eng/secret-protection-core) 0.3: its
-[security policy](https://github.com/hobby-eng/secret-protection-core/blob/v0.3.1/SECURITY.md) and
-[technical guide](https://github.com/hobby-eng/secret-protection-core/blob/v0.3.1/docs/TECHNICAL.md)
+[secret-protection-core](https://github.com/hobby-eng/secret-protection-core) 0.4: its
+[security policy](https://github.com/hobby-eng/secret-protection-core/blob/v0.4.0/SECURITY.md) and
+[technical guide](https://github.com/hobby-eng/secret-protection-core/blob/v0.4.0/docs/TECHNICAL.md)
 say what each system offers a `Secret`, what isolation applies there, for which threads, and what it
 does not cover. A field of the isolation report is true only when reading the protection back
 confirmed it, and a refusal shows as `false`, never as an error. On every system, descriptors and
@@ -129,8 +129,8 @@ a socket can no longer connect, bind, listen or accept.
 
 What this crate adds to it:
 
-- The engine's threads, the four Argon2id lanes and on Unix the four threads that start each lane
-  on its protected stack and wait for it, eight in all, start in `NativeArgon2::new`. A program calls
+- The engine's threads, the four Argon2id lanes and the four threads that start each lane on its
+  protected stack and wait for it, eight in all, start in `NativeArgon2::new`. A program calls
   `Isolation::enter()` before it, while it has one thread, so that the protections hold for the
   whole process, the lanes included. On Linux it also lets every `Secret` try the kernel's secret
   memory: secret-protection-core decides that once, at an `enter()` made while the process has one
@@ -153,7 +153,7 @@ What this crate adds to it:
   process itself, locking all memory, refusing new executable code, loading only DLLs that Microsoft
   signed, putting the filter on threads that already run, leaving the controlling terminal and a
   limit on the process's memory. A program that needs one takes secret-protection-core itself,
-  exactly the version this crate pins (0.3.1), and calls `Isolation::enter_with` with its
+  exactly the version this crate pins (0.4.0), and calls `Isolation::enter_with` with its
   `Options`.
 - In WebAssembly a `Secret` is an ordinary heap buffer, wiped when it is dropped, and the clearing
   after a call reaches only the main stack in linear memory, down to 16 KiB above its lowest
