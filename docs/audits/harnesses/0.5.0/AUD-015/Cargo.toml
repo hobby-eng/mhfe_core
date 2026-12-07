@@ -1,0 +1,26 @@
+[package]
+name = "mhfe-core-audit-015"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Public BIP39 boundary checks for AUD-015"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+mhfe-core = { path = "../../../../.." }
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+too_many_lines = "deny"
+mod_module_files = "deny"
+undocumented_unsafe_blocks = "deny"
