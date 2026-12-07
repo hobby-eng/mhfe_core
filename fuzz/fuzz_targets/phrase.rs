@@ -2,7 +2,9 @@
 //! text that reads back as the same phrase, with as many words as it says, and a token read as a
 //! word reads as that word again. Input with its first byte at 0x80 or more is a phrase instead,
 //! written as a person may write it: each word in upper or lower case, cut to its first four letters
-//! or more, between runs of spaces, tabs and line breaks; it reads as the phrase itself.
+//! or more, between runs of spaces, tabs and line breaks; it reads as the phrase itself. Every input
+//! is also entropy, which makes a phrase exactly at the five lengths, of three words for each four
+//! bytes, and is refused as `InvalidEntropyLength` at any other.
 #![no_main]
 #![allow(
     clippy::unwrap_used,
@@ -11,8 +13,8 @@
 )]
 
 use libfuzzer_sys::fuzz_target;
-use mhfe_core::Phrase;
-use mhfe_core_fuzz::phrase_of;
+use mhfe_core::{Error, Phrase};
+use mhfe_core_fuzz::{ENTROPY_BYTES, phrase_of};
 
 /// What may stand between two words.
 const SPACES: [&str; 4] = [" ", "  ", "\t", "\r\n"];
@@ -37,7 +39,24 @@ fn written(shape: u8, data: &[u8]) {
     assert_eq!(Phrase::read(&text).unwrap().as_str(), phrase.as_str());
 }
 
+/// `data` as entropy: a phrase exactly at the five lengths, with three words for each four bytes.
+fn entropy(data: &[u8]) {
+    let length = ENTROPY_BYTES.contains(&data.len());
+    match Phrase::from_entropy(data) {
+        Ok(phrase) => {
+            assert!(length, "{} bytes of entropy made a phrase", data.len());
+            assert_eq!(phrase.words(), data.len() / 4 * 3);
+            assert_eq!(phrase.as_str().split(' ').count(), phrase.words());
+        }
+        Err(error) => {
+            assert!(!length, "{} bytes of entropy refused: {error}", data.len());
+            assert!(matches!(error, Error::InvalidEntropyLength { bytes } if bytes == data.len()));
+        }
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
+    entropy(data);
     if let Some((&shape, rest)) = data.split_first()
         && shape >= 0x80
     {

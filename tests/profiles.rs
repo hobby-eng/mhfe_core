@@ -8,13 +8,14 @@
 
 #[path = "support/corpus.rs"]
 mod corpus;
+// The checks of each case, which the module built for a browser's target runs too.
+#[path = "support/profile_cases.rs"]
+mod profile_cases;
 
-use corpus::{WALLET_CHECK_VECTORS, hex, number, profile_vectors, text};
+use corpus::{WALLET_CHECK_VECTORS, profile_vectors, text};
 use mhfe_core::Phrase;
 use mhfe_core::password_check::{self, Check, EFF_WORDS};
-use mhfe_core::repair::{Card, Repaired};
 use mhfe_core::wallet_check::Seed;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The profile vectors of MHFE-PASSWORD-CHECK-1.
@@ -22,29 +23,13 @@ const CHECK_WORD_VECTORS: &str = "password-check-word.json";
 /// The profile vectors of MHFE-REPAIR-1.
 const REPAIR_VECTORS: &str = "repair-words.json";
 
-/// The entropy of a wallet-check case: 192 zero bits, then its counter as a 64-bit big-endian
-/// number.
-fn counted(case: &Value) -> [u8; 32] {
-    let mut entropy = [0u8; 32];
-    entropy[24..].copy_from_slice(&case["counter"].as_u64().unwrap().to_be_bytes());
-    entropy
-}
-
 /// Each case's counter gives its recorded entropy and phrase, and the phrase with its passphrase
 /// passes or fails as recorded: two cases pass, and the counter of each with the passphrase of the
 /// other fails.
 #[test]
 fn the_wallet_check_cases_pass_and_fail_as_published() {
     let cases = profile_vectors(WALLET_CHECK_VECTORS, "cases");
-    for case in &cases {
-        let id = text(case, "id");
-        let entropy = counted(case);
-        assert_eq!(entropy[..], hex(text(case, "entropy_hex")), "{id}");
-        let phrase = Phrase::from_entropy(&entropy).unwrap();
-        assert_eq!(phrase.as_str(), text(case, "mnemonic"), "{id}");
-        let seed = Seed::derive(&phrase, text(case, "bip39_passphrase")).unwrap();
-        assert_eq!(seed.passes(), case["passes"].as_bool(), "{id}");
-    }
+    cases.iter().for_each(profile_cases::wallet_check);
     assert_eq!(cases.len(), 4);
     // The check is defined for 24 words only.
     let twelve = Phrase::from_entropy(&[0; 16]).unwrap();
@@ -61,13 +46,7 @@ fn the_cards_are_the_published_repair_words() {
             let transcript = corpus::read("spec", path);
             assert_eq!(transcript["container"], case["container"], "{path}");
         }
-        let container = Phrase::read(text(case, "container")).unwrap();
-        let cards = &case["repair_words"];
-        assert_eq!(cards.as_object().unwrap().len(), Card::SIZES.len());
-        for words in Card::SIZES {
-            let card = Card::new(&container, words).unwrap();
-            assert_eq!(card.as_str(), text(cards, &words.to_string()));
-        }
+        profile_cases::cards(case);
     }
     assert_eq!(cases.len(), 4);
 }
@@ -80,41 +59,7 @@ fn the_published_repairs_restore_the_container_and_name_every_word() {
     let cases = profile_vectors(REPAIR_VECTORS, "cases");
     let repairs = profile_vectors(REPAIR_VECTORS, "repairs");
     for repair in &repairs {
-        let case = cases
-            .iter()
-            .find(|case| case["id"] == repair["case"])
-            .unwrap();
-        let container = text(case, "container");
-        let mut written: Vec<&str> = container.split(' ').collect();
-        for position in repair["unreadable"].as_array().unwrap() {
-            written[position.as_u64().unwrap() as usize - 1] = "?";
-        }
-        let replaced = &repair["replaced"];
-        for (position, typed) in replaced.as_object().unwrap() {
-            written[position.parse::<usize>().unwrap() - 1] = typed.as_str().unwrap();
-        }
-        let mut expected: Vec<(usize, Option<&str>, &str)> = repair["restored"]
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(position, word)| {
-                let place = position.parse().unwrap();
-                (place, replaced[position].as_str(), word.as_str().unwrap())
-            })
-            .collect();
-        expected.sort_unstable();
-        let written = written.join(" ");
-        let card = text(&case["repair_words"], &repair["k"].to_string());
-        let repaired = Repaired::of(&written, card).unwrap();
-        assert_eq!(repaired.container().as_str(), container);
-        let changes: Vec<_> = repaired
-            .changes()
-            .map(|change| {
-                assert!(!change.on_card());
-                (change.position(), change.read(), change.word())
-            })
-            .collect();
-        assert_eq!(changes, expected, "{written}");
+        profile_cases::repair(&cases, repair);
     }
     assert_eq!(repairs.len(), 3);
 }
@@ -148,40 +93,10 @@ fn the_words_rebuild_the_published_list() {
 #[test]
 fn the_check_words_are_the_published_ones() {
     let cases = profile_vectors(CHECK_WORD_VECTORS, "cases");
-    for case in &cases {
-        let rolls = case["dice"].as_array().unwrap();
-        let check = u16::try_from(number(case, "check_index")).unwrap();
-        let password = text(case, "password");
-        // The index five dice digits select: base 6, each digit less one.
-        let drawn: [u16; 5] = std::array::from_fn(|word| {
-            rolls[word]
-                .as_str()
-                .unwrap()
-                .bytes()
-                .fold(0, |index, digit| index * 6 + u16::from(digit - b'1'))
-        });
-        assert_eq!(
-            password_check::check_word(&drawn),
-            Some(check),
-            "{password}"
-        );
-        let words: Vec<&str> = drawn
-            .iter()
-            .chain([&check])
-            .map(|&index| EFF_WORDS[usize::from(index)])
-            .collect();
-        assert_eq!(words.join(" "), password);
-        assert_eq!(Check::of(password), Check::Fits);
-    }
+    cases.iter().for_each(profile_cases::check_word_case);
     assert_eq!(cases.len(), 4);
     let erasures = profile_vectors(CHECK_WORD_VECTORS, "erasures");
-    for erasure in &erasures {
-        let Check::OneErased { position, word } = Check::of(text(erasure, "input")) else {
-            panic!("an erased word is recovered");
-        };
-        assert_eq!(position, number(erasure, "position") as usize);
-        assert_eq!(word, text(erasure, "recovered"));
-    }
+    erasures.iter().for_each(profile_cases::erasure);
     assert_eq!(erasures.len(), 1);
     assert_eq!(password_check::check_word(&[0, 0, 7776, 0, 0]), None);
 }

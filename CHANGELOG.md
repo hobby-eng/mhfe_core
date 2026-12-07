@@ -30,6 +30,10 @@ Same specification 0.7.0, same containers, readings, repair words and check word
   uses.
 - The lock-limit tests lower the hard limit too, as secret-protection-core raises the soft one to
   it, and the allocation test lets secret-protection-core reserve its list of kept pages first.
+- The `phrase` fuzz target also passes every input to `Phrase::from_entropy`, which must make a
+  phrase at the five lengths alone. The native tests and the module built for a browser's target
+  check each profile vector with the same code, `tests/support/profile_cases.rs`, so the browser's
+  build now also compares every repaired word and the wallet check's entropy.
 
 ## 0.4.0 (2026-11-30)
 
