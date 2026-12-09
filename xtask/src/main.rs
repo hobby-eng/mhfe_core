@@ -6,7 +6,7 @@
 //! - `code-rules`: the rules of the coding guide that the compiler, Clippy and the formatters
 //!   cannot see.
 //! - `copies [--tokens N]`: code copied from one place to another (CORE-10).
-//! - `public-api`: the public items against `docs/public-api.txt`.
+//! - `public-api [--write]`: the public items against `docs/API.md`, which `--write` writes.
 //! - `vendored`: the vendored tree against the file its document records.
 //!
 //! A gate prints what it checked and exits 0, or prints what it refused and exits 1.
@@ -40,8 +40,8 @@ impl From<std::io::Error> for Failure {
     }
 }
 
-const USAGE: &str =
-    "usage: cargo xtask <check | code-rules | copies [--tokens N] | public-api | vendored>";
+const USAGE: &str = "usage: cargo xtask \
+    <check | code-rules | copies [--tokens N] | public-api [--write] | vendored>";
 
 /// The repository's root: the folder above this crate's.
 pub(crate) fn root() -> PathBuf {
@@ -56,7 +56,8 @@ pub(crate) fn run(task: &str, arguments: &[String]) -> Result<(), Failure> {
         ("check", []) => check::run(&root),
         ("code-rules", []) => code_rules::run(&root),
         ("copies", arguments) => copies::run(&root, arguments),
-        ("public-api", []) => public_api::run(&root),
+        ("public-api", []) => public_api::run(&root, false),
+        ("public-api", [write]) if write == "--write" => public_api::run(&root, true),
         ("vendored", []) => vendored::run(&root),
         _ => Err(Failure(USAGE.to_owned())),
     }

@@ -18,7 +18,7 @@ pub(crate) fn run(root: &Path) -> Result<(), Failure> {
     gate("code-rules", || crate::code_rules::run(root))?;
     // The self-test of the copies gate is its unit tests, which `cargo test` runs below.
     gate("copies", || crate::copies::run(root, &[]))?;
-    gate("public-api", || crate::public_api::run(root))?;
+    gate("public-api", || crate::public_api::run(root, false))?;
     step(Command::new("dprint").arg("check").current_dir(root))?;
     // Every crate of the workspace, this one included (RUST-02).
     step(cargo(root).args(["fmt", "--all", "--check"]))?;

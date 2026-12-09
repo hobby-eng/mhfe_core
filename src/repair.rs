@@ -194,7 +194,8 @@ impl fmt::Debug for Repaired {
     }
 }
 
-/// One repaired word.
+/// One repaired word, as [`Repaired::changes`] gives them: where it is, what was read there and
+/// what it is now.
 #[derive(Clone, Copy)]
 pub struct Change {
     on_card: bool,

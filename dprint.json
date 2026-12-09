@@ -10,6 +10,7 @@
     "tests/fixtures/",
     "tests/spec/",
     "vendor/",
+    "docs/API.md",
     "docs/audits/",
     "target/"
   ],

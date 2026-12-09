@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Repository
+
+- `docs/API.md` lists every public item with its documentation and declaration, its fields,
+  variants or trait items, the items of its `impl` blocks and the traits it implements.
+  `cargo xtask public-api --write` writes it from the sources, and `cargo xtask check`, which CI
+  runs, refuses it when it differs from them. It replaces `docs/public-api.txt`, which named the
+  items alone.
+
 ## 0.5.0 (2026-12-07)
 
 Same specification 0.7.0, same containers, readings, repair words and check words as 0.4.0.

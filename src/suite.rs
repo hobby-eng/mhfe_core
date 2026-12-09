@@ -92,12 +92,13 @@ impl WorkFactor {
         Ok(Self { pim, memory_level })
     }
 
-    /// The PIM.
+    /// The PIM, 0 to [`WorkFactor::MAX_PIM`], which multiplies the passes ([`WorkFactor::passes`]).
     pub const fn pim(self) -> u32 {
         self.pim
     }
 
-    /// The memory level.
+    /// The memory level, 0 to [`WorkFactor::MAX_MEMORY_LEVEL`], which sets the memory
+    /// ([`WorkFactor::memory_kib`]).
     pub const fn memory_level(self) -> u32 {
         self.memory_level
     }

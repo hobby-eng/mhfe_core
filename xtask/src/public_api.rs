@@ -1,17 +1,25 @@
-//! The public API is the list of docs/public-api.txt: the items that src/lib.rs and its public
-//! modules make public, read from the sources, each with its kind, its path and its `cfg` and
-//! `non_exhaustive` attributes, without their methods, fields, variants or signatures. The check
-//! also refuses `macro_export` and `doc(hidden)` in any attribute in src/, `cfg_attr` included, a
-//! public item of a form it cannot read, and a public enum without `#[non_exhaustive]`, but for the
-//! enums of EXHAUSTIVE. It reads the sources as rustfmt writes them: an item of a module at the
-//! start of a line, its attributes on the lines just above it. An item that a `pub use` takes from
-//! a crate of EXTERNAL, whose sources it does not read, is listed with the kind `use`.
-//!
-//! Run as `cargo xtask public-api`.
+//! The public API, `docs/API.md`: every item that src/lib.rs and its public modules make public,
+//! read from the sources, with its documentation, its declaration as the source writes it and its
+//! `cfg`, `derive`, `non_exhaustive`, `must_use` and `repr` attributes; a struct's public fields,
+//! an enum's variants and a trait's items; the public items of its inherent `impl` blocks and the
+//! traits it implements, in its module's file and the files of the modules below it. An item that
+//! a `pub use` takes from a crate of EXTERNAL, whose sources it does not read, is named as such.
+//! `cargo xtask public-api --write` writes the file; `cargo xtask public-api` refuses one that
+//! differs from the sources. The check also refuses `macro_export` and `doc(hidden)` in any
+//! attribute in src/, `cfg_attr` included, a public item or associated item of a form it cannot
+//! read, and a public enum without `#[non_exhaustive]`, but for the enums of EXHAUSTIVE. It reads
+//! the sources as rustfmt writes them: an item of a module at the start of a line, its attributes
+//! and documentation on the lines just above it, a body closed by `}` at the item's indentation.
+
+mod render;
+mod source;
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+
+use render::{Associated, Public, Section};
+use source::{Impl, Item, Module};
 
 use crate::Failure;
 
@@ -19,28 +27,17 @@ const CRATE: &str = "mhfe_core";
 /// The folder of the library's sources, which holds LIBRARY.
 const SOURCES: &str = "src";
 const LIBRARY: &str = "src/lib.rs";
-const LIST: &str = "docs/public-api.txt";
+const REFERENCE: &str = "docs/API.md";
+const TITLE: &str = "mhfe-core API";
+const PREFACE: &str = "Every public item of mhfe-core, with its documentation and its declaration \
+as the source writes it: the fields, variants and trait items it shows, the items of its inherent \
+`impl` blocks and the traits it implements. `cargo xtask public-api --write` writes this file from \
+the sources, and `cargo xtask check` refuses it when it differs from them, so it is never edited by \
+hand. Links in the documentation are rustdoc's; [docs.rs](https://docs.rs/mhfe-core) shows them \
+followed.";
 /// The public enums that may stay exhaustive, by their paths in the crate: the outcomes of the
 /// frozen MHFE-PASSWORD-CHECK-1.
 const EXHAUSTIVE: &[&str] = &["password_check::Check"];
-/// The kinds of a public item at the start of a line, `pub <kind> <rest>`, in the order they are
-/// tried: `const fn` before `const`.
-const KINDS: &[&str] = &[
-    "const fn",
-    "unsafe fn",
-    "fn",
-    "struct",
-    "enum",
-    "trait",
-    "static",
-    "const",
-    "type",
-    "union",
-    "mod",
-    "use",
-];
-/// The attributes that the list gives with an item: every `#[cfg(…)]`, and `#[non_exhaustive]`.
-const CFG: &str = "#[cfg(";
 const NON_EXHAUSTIVE: &str = "#[non_exhaustive]";
 /// The attributes that make public items without listing them, or hide public items, refused in
 /// any attribute, its continuation lines included, so also under `cfg_attr`.
@@ -51,41 +48,50 @@ const UNREAD_MODULES: &[&str] = &["crate", "self", "super"];
 /// `Secret`, `Isolation` and `write_secret` are `protect`'s.
 const EXTERNAL: &[&str] = &["secret_protection_core"];
 
-/// An item at the start of a line of a module file, with the attributes just above it.
-struct Item {
-    kind: &'static str,
-    /// What follows the kind: the item's name and the rest of its line, or a `use`'s whole tree.
-    rest: String,
-    attributes: Vec<String>,
-}
-
-/// An item as a module makes it public: its kind, its public name and its attributes.
-struct Public {
-    kind: &'static str,
-    name: String,
-    attributes: Vec<String>,
-}
-
-pub(crate) fn run(root: &Path) -> Result<(), Failure> {
+/// Writes the reference with `--write`, else checks it against the sources.
+pub(crate) fn run(root: &Path, write: bool) -> Result<(), Failure> {
     let mut sources = BTreeMap::new();
     read_sources(root, SOURCES, &mut sources)?;
-    let list = read(&root.join(LIST))?;
-    match check(&sources, &list) {
-        Ok(count) => {
-            println!("The {count} public items are those of {LIST}.");
-            Ok(())
-        }
-        Err(problems) => Err(Failure(format!(
+    let (reference, count) = reference(&sources).map_err(|problems| {
+        Failure(format!(
             "{}\n{} problems with the public API.",
             problems.join("\n"),
             problems.len()
+        ))
+    })?;
+    let path = root.join(REFERENCE);
+    if write {
+        fs::write(&path, &reference)
+            .map_err(|error| Failure(format!("{}: {error}", path.display())))?;
+        println!("{REFERENCE} now holds the {count} public items.");
+        return Ok(());
+    }
+    let written = read(&path)?;
+    match first_difference(&written, &reference) {
+        None => {
+            println!("{REFERENCE} holds the {count} public items as the sources declare them.");
+            Ok(())
+        }
+        Some(line) => Err(Failure(format!(
+            "{REFERENCE} differs from the sources from line {line}: run `cargo xtask public-api \
+             --write`."
         ))),
     }
 }
 
-/// The problems of the public API, from the Rust files of src/ by their paths from the root and
-/// the text of the list; without problems, the number of public items.
-fn check(sources: &BTreeMap<String, String>, list: &str) -> Result<usize, Vec<String>> {
+/// The number of the first line where `written` and `expected` differ, `None` where they agree.
+fn first_difference(written: &str, expected: &str) -> Option<usize> {
+    if written == expected {
+        return None;
+    }
+    let mut lines = written.split('\n').zip(expected.split('\n'));
+    let same = lines.position(|(written, expected)| written != expected);
+    Some(same.unwrap_or_else(|| written.lines().count().min(expected.lines().count())) + 1)
+}
+
+/// The reference of the Rust files of src/, by their paths from the root, and its number of
+/// public items; or the problems found.
+fn reference(sources: &BTreeMap<String, String>) -> Result<(String, usize), Vec<String>> {
     let mut problems = Vec::new();
     for (file, text) in sources {
         for whole in attributes_of(text) {
@@ -97,28 +103,14 @@ fn check(sources: &BTreeMap<String, String>, list: &str) -> Result<usize, Vec<St
         }
     }
     let mut api = Api { sources, problems };
-    let in_code = unique(api.listed_items(LIBRARY, CRATE, &[]));
-    let in_list = unique(
-        list.split('\n')
-            .filter(|line| !line.trim().is_empty() && !line.starts_with('#')),
-    );
-    for line in &in_code {
-        if !in_list.contains(&line.as_str()) {
-            api.problems.push(format!("public, not in {LIST}: {line}"));
-        }
-    }
-    for line in &in_list {
-        if !in_code.iter().any(|listed| listed == line) {
-            api.problems.push(format!("in {LIST}, not public: {line}"));
-        }
-    }
+    let sections = api.sections(LIBRARY, CRATE, &[], Vec::new());
     // The same problem is found again each time a `pub use` is followed through its module.
     let problems = unique(api.problems);
-    if problems.is_empty() {
-        Ok(in_code.len())
-    } else {
-        Err(problems)
+    if !problems.is_empty() {
+        return Err(problems);
     }
+    let count = sections.iter().map(|section| section.items.len()).sum();
+    Ok((render::reference(TITLE, PREFACE, &sections), count))
 }
 
 /// The attributes of `text`, each with its continuation lines: from a line that starts with `#`
@@ -151,68 +143,146 @@ struct Api<'a> {
 }
 
 impl Api<'_> {
-    /// The public items of `file`, the module at `path`, as lines of the list.
-    fn listed_items(&mut self, file: &str, path: &str, inherited: &[String]) -> Vec<String> {
-        let mut lines = Vec::new();
-        for item in self.items_of(file) {
-            let items = match item.kind {
+    /// The section of `file`, the module at `path`, then those of its public modules in their
+    /// order; `inherited` are the attributes of the modules above, `docs` the documentation above
+    /// its declaration.
+    fn sections(
+        &mut self,
+        file: &str,
+        path: &str,
+        inherited: &[String],
+        docs: Vec<String>,
+    ) -> Vec<Section> {
+        let module = self.module(file);
+        let mut section = Section {
+            path: path.to_owned(),
+            docs: [docs, module.docs].concat(),
+            items: Vec::new(),
+        };
+        let mut below = Vec::new();
+        for item in module.items {
+            let attributes = [inherited, &item.attributes].concat();
+            match item.kind {
                 "mod" => {
-                    let name = declared_name(&item.rest);
-                    let attributes = [inherited, &item.attributes].concat();
-                    let module = format!("{path}::{name}");
-                    lines.extend(self.listed_items(&module_file(file, name), &module, &attributes));
-                    continue;
+                    let name = declared_name(&item.rest).to_owned();
+                    below.push((module_file(file, &name), name, attributes, item.docs));
                 }
-                "use" => self.reexported(&item, file),
-                kind => vec![Public {
-                    kind,
-                    name: declared_name(&item.rest).to_owned(),
-                    attributes: item.attributes,
-                }],
-            };
-            for public in items {
-                let attributes = [inherited, &public.attributes].concat();
-                let item_path = format!("{path}::{}", public.name);
-                lines.push(self.list_line(public.kind, &item_path, &attributes));
+                "use" => {
+                    for mut public in self.reexported(&item, file) {
+                        public.attributes = [inherited, &public.attributes].concat();
+                        section.items.push(public);
+                    }
+                }
+                _ => {
+                    let name = declared_name(&item.rest).to_owned();
+                    let item = Item { attributes, ..item };
+                    section.items.push(self.public(item, &name, file));
+                }
             }
         }
-        lines
+        for item in &section.items {
+            self.check_exhaustive(item, path);
+        }
+        let mut sections = vec![section];
+        for (file, name, attributes, docs) in below {
+            let path = format!("{path}::{name}");
+            sections.extend(self.sections(&file, &path, &attributes, docs));
+        }
+        sections
     }
 
-    /// The line of the list for one item; a public enum must be non-exhaustive (EXHAUSTIVE).
-    fn list_line(&mut self, kind: &str, path: &str, attributes: &[String]) -> String {
-        let mut listed: Vec<&str> = attributes
-            .iter()
-            .map(String::as_str)
-            .filter(|attribute| attribute.starts_with(CFG) || *attribute == NON_EXHAUSTIVE)
-            .collect();
-        listed.sort_unstable();
-        listed.dedup();
+    /// A public enum must be non-exhaustive, but for those of EXHAUSTIVE.
+    fn check_exhaustive(&mut self, item: &Public, module: &str) {
+        let path = format!("{module}::{}", item.name);
         let exhaustive = path
             .strip_prefix(CRATE)
             .and_then(|in_crate| in_crate.strip_prefix("::"))
             .is_some_and(|in_crate| EXHAUSTIVE.contains(&in_crate));
-        if kind == "enum" && !listed.contains(&NON_EXHAUSTIVE) && !exhaustive {
+        let marked = item
+            .attributes
+            .iter()
+            .any(|attribute| attribute == NON_EXHAUSTIVE);
+        if item.kind == "enum" && item.external.is_none() && !marked && !exhaustive {
             self.problems
                 .push(format!("{path} is a public enum without {NON_EXHAUSTIVE}"));
         }
-        [kind, path]
-            .into_iter()
-            .chain(listed)
-            .collect::<Vec<_>>()
-            .join(" ")
+    }
+
+    /// `item`, defined in `file`, as the module that makes it public names it: with its public
+    /// fields, variants or trait items, the items of its inherent `impl` blocks and its traits.
+    fn public(&mut self, item: Item, name: &str, file: &str) -> Public {
+        let (associated, traits) = self.impls_of(name, file);
+        let body = match item.kind {
+            "struct" | "union" => struct_body(&item.body),
+            "trait" => trait_body(&item.body),
+            _ => item.body.clone(),
+        };
+        Public {
+            kind: item.kind,
+            name: name.to_owned(),
+            attributes: item.attributes,
+            docs: item.docs,
+            declaration: item.declaration,
+            body,
+            associated,
+            traits,
+            external: None,
+        }
+    }
+
+    /// The public items of the inherent `impl` blocks of the type `name` and the traits of its
+    /// other blocks, in `file` and the files of the modules below it.
+    fn impls_of(&mut self, name: &str, file: &str) -> (Vec<Associated>, Vec<String>) {
+        let folder = format!("{}/", file.strip_suffix(".rs").unwrap_or(file));
+        let in_scope = |path: &str| {
+            path == file
+                || (file == LIBRARY && path.starts_with("src/"))
+                || path.starts_with(&folder)
+        };
+        let files: Vec<String> = self
+            .sources
+            .keys()
+            .filter(|path| in_scope(path))
+            .cloned()
+            .collect();
+        let mut associated = Vec::new();
+        let mut traits = Vec::new();
+        for path in files {
+            for block in self.module(&path).impls {
+                if block.type_name() != name {
+                    continue;
+                }
+                if let Some(implemented) = block.trait_name() {
+                    traits.push(implemented.to_owned());
+                    continue;
+                }
+                for line in source::unreadable_members(&block.body) {
+                    self.problems.push(format!(
+                        "{path}: an associated item the check cannot read: {line}"
+                    ));
+                }
+                associated.extend(inherent_items(&block));
+            }
+        }
+        (associated, unique(traits))
     }
 
     /// The items a `pub use` of `file` re-exports, each with its public name and with the `use`'s
     /// attributes before its own.
     fn reexported(&mut self, item: &Item, file: &str) -> Vec<Public> {
-        if let Some(names) = external(&item.rest) {
+        if let Some((krate, names)) = external(&item.rest) {
             return names
                 .into_iter()
                 .map(|name| Public {
                     kind: "use",
                     name: name.to_owned(),
                     attributes: item.attributes.clone(),
+                    docs: item.docs.clone(),
+                    declaration: Vec::new(),
+                    body: Vec::new(),
+                    associated: Vec::new(),
+                    traits: Vec::new(),
+                    external: Some(krate.to_owned()),
                 })
                 .collect();
         }
@@ -226,103 +296,133 @@ impl Api<'_> {
         };
         let mut exported = Vec::new();
         for (source, alias) in names {
-            let Some(defined) = self.definition(&source_file, source) else {
+            let Some((defined, defined_file)) = self.definition(&source_file, source) else {
                 self.problems.push(format!("{file}: {source} is not found"));
                 continue;
             };
-            exported.push(Public {
-                kind: defined.kind,
-                name: alias.to_owned(),
-                attributes: [item.attributes.as_slice(), &defined.attributes].concat(),
-            });
+            let attributes = [item.attributes.as_slice(), &defined.attributes].concat();
+            let defined = Item {
+                attributes,
+                ..defined
+            };
+            let defined_file = defined_file.unwrap_or_else(|| source_file.clone());
+            let mut public = self.public(defined, source, &defined_file);
+            alias.clone_into(&mut public.name);
+            exported.push(public);
         }
         exported
     }
 
-    /// The item `name` that `file` defines or re-exports.
-    fn definition(&mut self, file: &str, name: &str) -> Option<Public> {
-        for item in self.items_of(file) {
+    /// The item `name` that `file` defines or re-exports, with the file that defines it; a file
+    /// of `None` is `file` itself.
+    fn definition(&mut self, file: &str, name: &str) -> Option<(Item, Option<String>)> {
+        for item in self.module(file).items {
             if item.kind == "use" {
-                let reexported = self.reexported(&item, file);
-                let found = reexported.into_iter().find(|public| public.name == name);
-                if found.is_some() {
-                    return found;
-                }
+                let Some((source_file, names)) = exports_of(&item.rest, file) else {
+                    continue;
+                };
+                let Some((source, _)) = names.into_iter().find(|(_, alias)| *alias == name) else {
+                    continue;
+                };
+                let (defined, defined_file) = self.definition(&source_file, source)?;
+                let attributes = [item.attributes, defined.attributes].concat();
+                let found = defined_file.unwrap_or(source_file);
+                return Some((
+                    Item {
+                        attributes,
+                        ..defined
+                    },
+                    Some(found),
+                ));
             } else if declared_name(&item.rest) == name {
-                return Some(Public {
-                    kind: item.kind,
-                    name: name.to_owned(),
-                    attributes: item.attributes,
-                });
+                return Some((item, None));
             }
         }
         None
     }
 
-    /// The public items of the module file `file`; a module declared without its file is reported.
-    fn items_of(&mut self, file: &str) -> Vec<Item> {
-        if let Some(text) = self.sources.get(file) {
-            // A public item of a form the reader does not know is refused, never passed over.
-            for line in text.split('\n') {
-                if line.starts_with("pub ") && public_item(line).is_none() {
-                    self.problems.push(format!(
-                        "{file}: a public item the check cannot read: {line}"
-                    ));
-                }
+    /// The module that `file` holds; a module declared without its file, and a public item of a
+    /// form the reader does not know, are reported, never passed over.
+    fn module(&mut self, file: &str) -> Module {
+        let Some(text) = self.sources.get(file) else {
+            self.problems.push(format!("{file}: no such file"));
+            return Module::default();
+        };
+        for line in text.split('\n') {
+            if line.starts_with("pub ") && source::public_item(line).is_none() {
+                self.problems.push(format!(
+                    "{file}: a public item the check cannot read: {line}"
+                ));
             }
-            return public_items(text);
         }
-        self.problems.push(format!("{file}: no such file"));
-        Vec::new()
+        source::module(text)
     }
 }
 
-/// The public items of a module file's text, each with the attributes just above it.
-fn public_items(text: &str) -> Vec<Item> {
-    let mut lines = text.split('\n');
-    let mut items = Vec::new();
-    let mut attributes = Vec::new();
-    while let Some(line) = lines.next() {
-        if line.starts_with("#[") {
-            // An attribute may span lines: it ends where its brackets close.
-            let mut attribute = line.to_owned();
-            while attribute.matches('[').count() > attribute.matches(']').count() {
-                let Some(next) = lines.next() else { break };
-                attribute.push('\n');
-                attribute.push_str(next);
+/// The public items of an inherent `impl` block, each with the block's header and attributes.
+fn inherent_items(block: &Impl) -> Vec<Associated> {
+    source::items_of_body(&block.body, |line| source::member_kind(line).is_some())
+        .into_iter()
+        .map(|mut member| {
+            member.attributes = [block.attributes.clone(), member.attributes].concat();
+            Associated {
+                header: block.header.clone(),
+                member,
             }
-            attributes.push(attribute);
-            continue;
-        }
-        // A comment between the attributes and their item keeps them.
-        if line.starts_with("//") {
-            continue;
-        }
-        if let Some((kind, first)) = public_item(line) {
-            let mut rest = first.to_owned();
-            while kind == "use" && !rest.contains(';') {
-                let Some(next) = lines.next() else { break };
-                rest.push(' ');
-                rest.push_str(next.trim());
-            }
-            let kind = kind.strip_prefix("const ").unwrap_or(kind);
-            items.push(Item {
-                kind,
-                rest,
-                attributes: std::mem::take(&mut attributes),
-            });
-        }
-        attributes.clear();
-    }
-    items
+        })
+        .collect()
 }
 
-/// The kind and the rest of a line that starts a public item, `pub <kind> <rest>`.
-fn public_item(line: &str) -> Option<(&'static str, &str)> {
-    let item = line.strip_prefix("pub ")?;
-    KINDS
-        .iter()
-        .find_map(|kind| Some((*kind, item.strip_prefix(kind)?.strip_prefix(' ')?)))
+/// A struct's body as the reference shows it: its public fields with their documentation and
+/// attributes, and a note where it has private ones.
+fn struct_body(body: &[String]) -> Vec<String> {
+    let public = source::fields(body, |line| line.starts_with("pub "));
+    let all = source::fields(body, |_| true).len();
+    let mut lines = Vec::new();
+    for field in &public {
+        lines.extend(
+            field
+                .docs
+                .iter()
+                .map(|doc| format!("    /// {doc}").trim_end().to_owned()),
+        );
+        lines.extend(
+            field
+                .attributes
+                .iter()
+                .map(|attribute| format!("    {attribute}")),
+        );
+        lines.extend(field.declaration.iter().map(|line| format!("    {line}")));
+    }
+    if all > public.len() {
+        lines.push("    /* private fields */".to_owned());
+    }
+    lines
+}
+
+/// A trait's body as the reference shows it: each item with its documentation and attributes,
+/// a provided function's body as `{ … }`.
+fn trait_body(body: &[String]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for item in source::items_of_body(body, |_| true) {
+        lines.extend(
+            item.docs
+                .iter()
+                .map(|doc| format!("    /// {doc}").trim_end().to_owned()),
+        );
+        lines.extend(
+            item.attributes
+                .iter()
+                .map(|attribute| format!("    {attribute}")),
+        );
+        let count = item.declaration.len();
+        for (index, line) in item.declaration.iter().enumerate() {
+            let provided = index + 1 == count && !line.trim_end().ends_with(';');
+            let ending = if provided { " { … }" } else { "" };
+            lines.push(format!("    {line}{ending}"));
+        }
+    }
+    lines
 }
 
 /// The file of the module `name` that `file` declares (RUST-03: `a.rs` beside `a/`).
@@ -345,8 +445,7 @@ fn declared_name(rest: &str) -> &str {
 /// What a `use` of `file` exports, `a::B;` or `a::{B, C as D};`: the file of its module, then
 /// each name with its public name; `None` for another form.
 fn exports_of<'a>(rest: &'a str, file: &str) -> Option<(String, Vec<(&'a str, &'a str)>)> {
-    let tree = rest.split(';').next().unwrap_or_default().trim();
-    let (prefix, names) = braced(tree).or_else(|| plain(tree))?;
+    let (prefix, names) = use_tree(rest)?;
     let modules: Vec<&str> = prefix.split("::").collect();
     if modules.iter().any(|module| UNREAD_MODULES.contains(module)) {
         return None;
@@ -354,29 +453,30 @@ fn exports_of<'a>(rest: &'a str, file: &str) -> Option<(String, Vec<(&'a str, &'
     let source_file = modules
         .iter()
         .fold(file.to_owned(), |file, name| module_file(&file, name));
+    Some((source_file, names))
+}
+
+/// The crate and the public names of a `pub use` of items of a crate of EXTERNAL,
+/// `krate::{A, B as C}` or `krate::A`; `None` for any other `use`.
+fn external(rest: &str) -> Option<(&str, Vec<&str>)> {
+    let (prefix, names) = use_tree(rest)?;
+    let krate = prefix.split("::").next()?;
+    let names = names.into_iter().map(|(_, alias)| alias).collect();
+    EXTERNAL.contains(&krate).then_some((krate, names))
+}
+
+/// The module path of a `use` tree, `a::B;` or `a::{B, C as D};`, and each name it takes with
+/// its public name; `None` for another form.
+fn use_tree(rest: &str) -> Option<(&str, Vec<(&str, &str)>)> {
+    let tree = rest.split(';').next().unwrap_or_default().trim();
+    let (prefix, names) = braced(tree).or_else(|| plain(tree))?;
     let names = names
         .split(',')
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(|name| name.split_once(" as ").unwrap_or((name, name)))
         .collect();
-    Some((source_file, names))
-}
-
-/// The public names of a `pub use` of items of a crate of EXTERNAL, `krate::{A, B as C}` or
-/// `krate::A`; `None` for any other `use`.
-fn external(rest: &str) -> Option<Vec<&str>> {
-    let tree = rest.split(';').next().unwrap_or_default().trim();
-    let (prefix, names) = braced(tree).or_else(|| plain(tree))?;
-    let krate = prefix.split("::").next()?;
-    EXTERNAL.contains(&krate).then(|| {
-        names
-            .split(',')
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(|name| name.split_once(" as ").map_or(name, |(_, alias)| alias))
-            .collect()
-    })
+    Some((prefix, names))
 }
 
 /// The module path and the names of `a::b::{C, D as E}`.
@@ -459,18 +559,27 @@ mod tests {
     }
 
     /// A crate with a public module, re-exports through a `use` over several lines, a `const fn`,
-    /// a method, and attributes over several lines with a comment below them.
+    /// methods in a module below the type's, a trait implemented on one line, attributes over
+    /// several lines with a comment below them, and a struct with a private field.
     fn sample() -> BTreeMap<String, String> {
         crate_of(&[
             (
                 "src/lib.rs",
-                "mod cipher;\npub mod protect;\n#[cfg(unix)]\npub use cipher::{\n    Mhfe,\n    \
-                 Suite as Kind,\n};\npub const fn words() -> usize {\n    24\n}\n",
+                "//! The crate.\nmod cipher;\n/// Protection.\npub mod protect;\n#[cfg(unix)]\n\
+                 pub use cipher::{\n    Mhfe,\n    Suite as Kind,\n};\n/// Words.\n\
+                 pub const fn words() -> usize {\n    24\n}\n",
             ),
             (
                 "src/cipher.rs",
-                "pub struct Mhfe;\n#[non_exhaustive]\n// The suites.\n#[derive(\n    Debug,\n)]\n\
-                 pub enum Suite {}\nimpl Mhfe {\n    pub fn new() {}\n}\n",
+                "mod encrypt;\n/// The cipher.\npub struct Mhfe {\n    /// Rounds.\n    \
+                 pub rounds: u32,\n    key: u8,\n}\n#[non_exhaustive]\n// The suites.\n\
+                 #[derive(\n    Debug,\n)]\n/// A suite.\npub enum Suite {\n    /// Three.\n    \
+                 Three,\n}\nimpl std::error::Error for Mhfe {}\n",
+            ),
+            (
+                "src/cipher/encrypt.rs",
+                "impl Mhfe {\n    /// Makes one.\n    pub fn new(\n        rounds: u32,\n    \
+                 ) -> Self {\n        Self { rounds, key: 0 }\n    }\n\n    fn hidden() {}\n}\n",
             ),
             (
                 "src/protect.rs",
@@ -479,49 +588,58 @@ mod tests {
         ])
     }
 
-    const SAMPLE_LIST: &str = "# The public items.\n\
-        fn mhfe_core::protect::write_secret #[cfg(not(target_arch = \"wasm32\"))]\n\
-        struct mhfe_core::Mhfe #[cfg(unix)]\n\
-        enum mhfe_core::Kind #[cfg(unix)] #[non_exhaustive]\n\
-        fn mhfe_core::words\n";
+    const SAMPLE_REFERENCE: &str = "\n## Module `mhfe_core`\n\nThe crate.\n\n\
+        ### Struct `Mhfe`\n\nThe cipher.\n\n```rust\n#[cfg(unix)]\npub struct Mhfe {\n    \
+        /// Rounds.\n    pub rounds: u32,\n    /* private fields */\n}\n```\n\n\
+        Implements `std::error::Error`.\n\n#### `Mhfe::new`\n\n```rust\n// impl Mhfe\n\
+        pub fn new(\n    rounds: u32,\n) -> Self\n```\n\nMakes one.\n\n\
+        ### Enum `Kind`\n\nA suite.\n\n```rust\n#[cfg(unix)]\n#[non_exhaustive]\n\
+        #[derive(\n    Debug,\n)]\npub enum Suite {\n    /// Three.\n    Three,\n}\n```\n\n\
+        ### Function `words`\n\nWords.\n\n```rust\npub const fn words() -> usize\n```\n\n\
+        ## Module `mhfe_core::protect`\n\nProtection.\n\n### Function `write_secret`\n\n\
+        ```rust\n#[cfg(not(target_arch = \"wasm32\"))]\npub fn write_secret()\n```\n";
 
     #[test]
-    fn the_items_of_the_list_pass_with_their_count() {
-        assert_eq!(check(&sample(), SAMPLE_LIST), Ok(4));
+    fn the_reference_shows_each_item_with_its_members_and_count() {
+        let (reference, count) = reference(&sample()).unwrap_or_default();
+        assert_eq!(count, 4);
+        let body = reference
+            .split_once(&format!("{PREFACE}\n"))
+            .map(|(_, body)| body);
+        assert_eq!(body, Some(SAMPLE_REFERENCE));
     }
 
-    /// Items of the protection crate passed on by a `pub use` are listed with the kind `use`,
-    /// renamed ones by their new name; another crate's are not a form the check reads.
+    /// Items of the protection crate passed on by a `pub use` are named as such, renamed ones by
+    /// their new name; another crate's are not a form the check reads.
     #[test]
-    fn items_of_an_external_crate_are_listed_as_use() {
+    fn items_of_an_external_crate_are_named_as_re_exports() {
         let mut sources = sample();
         let protect = format!(
-            "{}pub use secret_protection_core::{{Isolation, Secret as Buffer}};
-",
+            "{}pub use secret_protection_core::{{Isolation, Secret as Buffer}};\n",
             sources["src/protect.rs"]
         );
         sources.insert("src/protect.rs".to_owned(), protect);
-        let list = format!(
-            "{SAMPLE_LIST}use mhfe_core::protect::Isolation
-use mhfe_core::protect::Buffer
-"
-        );
-        assert_eq!(check(&sources, &list), Ok(6));
+        let (reference, count) = reference(&sources).unwrap_or_default();
+        assert_eq!(count, 6);
+        assert!(reference.contains(
+            "### Re-export `Buffer`\n\n```rust\npub use secret_protection_core::Buffer;\n```\n\n\
+             secret-protection-core defines it"
+        ));
         let other = sources["src/protect.rs"].replace("secret_protection_core", "other_crate");
         sources.insert("src/protect.rs".to_owned(), other);
-        assert!(check(&sources, &list).is_err());
+        assert!(reference_of(&sources).is_err());
+    }
+
+    /// The reference of `sources` without its count.
+    fn reference_of(sources: &BTreeMap<String, String>) -> Result<String, Vec<String>> {
+        reference(sources).map(|(reference, _)| reference)
     }
 
     #[test]
-    fn an_item_public_but_not_listed_and_one_listed_but_not_public_are_refused() {
-        let list = SAMPLE_LIST.replace("fn mhfe_core::words\n", "fn mhfe_core::sentences\n");
-        assert_eq!(
-            check(&sample(), &list),
-            Err(vec![
-                "public, not in docs/public-api.txt: fn mhfe_core::words".to_owned(),
-                "in docs/public-api.txt, not public: fn mhfe_core::sentences".to_owned(),
-            ])
-        );
+    fn a_file_that_differs_from_the_sources_is_found_at_its_first_other_line() {
+        assert_eq!(first_difference("a\nb\nc", "a\nb\nc"), None);
+        assert_eq!(first_difference("a\nb\nc", "a\nx\nc"), Some(2));
+        assert_eq!(first_difference("a\nb", "a\nb\nc"), Some(3));
     }
 
     #[test]
@@ -541,7 +659,7 @@ use mhfe_core::protect::Buffer
                 .to_owned(),
         );
         assert_eq!(
-            check(&sources, SAMPLE_LIST),
+            reference_of(&sources),
             Err(vec![
                 "src/hidden.rs: doc(hidden) is refused".to_owned(),
                 "src/macros.rs: macro_export is refused".to_owned(),
@@ -551,15 +669,20 @@ use mhfe_core::protect::Buffer
     }
 
     #[test]
-    fn a_public_item_of_a_form_it_cannot_read_is_refused() {
+    fn a_public_item_or_associated_item_of_a_form_it_cannot_read_is_refused() {
         let mut sources = sample();
         let lib = format!("{}pub async fn wait() {{}}\n", sources["src/lib.rs"]);
         sources.insert("src/lib.rs".to_owned(), lib);
+        let methods = sources["src/cipher/encrypt.rs"].replace("fn hidden", "pub async fn wait");
+        sources.insert("src/cipher/encrypt.rs".to_owned(), methods);
         assert_eq!(
-            check(&sources, SAMPLE_LIST),
+            reference_of(&sources),
             Err(vec![
                 "src/lib.rs: a public item the check cannot read: pub async fn wait() {}"
-                    .to_owned()
+                    .to_owned(),
+                "src/cipher/encrypt.rs: an associated item the check cannot read: pub async fn \
+                 wait() {}"
+                    .to_owned(),
             ])
         );
     }
@@ -575,10 +698,8 @@ use mhfe_core::protect::Buffer
         );
         let lib = format!("pub mod password_check;\n{}", sources["src/lib.rs"]);
         sources.insert("src/lib.rs".to_owned(), lib);
-        let list = SAMPLE_LIST.replace(" #[non_exhaustive]", "")
-            + "enum mhfe_core::password_check::Check\n";
         assert_eq!(
-            check(&sources, &list),
+            reference_of(&sources),
             Err(vec![
                 "mhfe_core::Kind is a public enum without #[non_exhaustive]".to_owned()
             ])
@@ -595,7 +716,7 @@ use mhfe_core::protect::Buffer
             ("src/cipher.rs", "pub struct Mhfe;\n"),
         ]);
         assert_eq!(
-            check(&sources, ""),
+            reference_of(&sources),
             Err(vec![
                 "src/lib.rs: pub use crate::cipher::Mhfe; is not a form this check reads"
                     .to_owned(),
@@ -608,7 +729,7 @@ use mhfe_core::protect::Buffer
     fn a_public_module_without_its_file_is_refused() {
         let sources = crate_of(&[("src/lib.rs", "pub mod protect;\n")]);
         assert_eq!(
-            check(&sources, ""),
+            reference_of(&sources),
             Err(vec!["src/protect.rs: no such file".to_owned()])
         );
     }
