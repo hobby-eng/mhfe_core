@@ -32,8 +32,8 @@ page to be closed again when its own read returns or unwinds: a password a host 
 further questions, or one of several it holds, stays closed while it is not read. Reads of
 different passwords may overlap. `Password::is_closed` says whether the system closed it: not on
 Windows where the page is locked, nor where the system refused. No read of the same password may
-be made inside its own read: the lock it would take may deadlock or panic. Like a `Vec`, that page
-ends the program where the system has no memory for it.
+be made inside its own read: the lock it would take may deadlock or panic. Where the system has no
+memory for that page, `Password::new` returns `Error::OutOfMemory`.
 
 A password or passphrase is normalized (NFKD) directly into its `Secret`. On Unix and Windows no
 copy of it reaches ordinary memory: `tests/secret_memory.rs`, a native test that CI runs on Linux,
@@ -45,7 +45,7 @@ Each typed word is read into an 8-byte buffer on the stack, which is wiped after
 word is refused without being copied. The word numbers of a repair or a card, and what is computed
 from them, lie in secret-protection-core's `SecretVec`s, pages of their own as a `Secret`'s are,
 which the crate fills with zeros before use, so that they are wiped when they are dropped, and
-reed-solomon-core 0.4.0 wipes the values of its own arithmetic where it makes them.
+reed-solomon-core wipes the values of its own arithmetic where it makes them.
 
 The `blake2`, `hmac` and `sha2` libraries wipe their internal state when they finish. The `bip39`
 library does not: when it reads or writes a phrase or computes a seed, its intermediate values stay
@@ -53,7 +53,7 @@ on the stack. So every round, and every public function that computes with a sec
 KiB of the stack below its frame when it is done, in WebAssembly too. The exceptions are
 `Repaired::changes` and the functions of `protect` and the engine. How deep these calls write has
 not been measured, so this is best effort. On Linux, Android, Apple's systems and Windows the
-clearing stops 16 KiB above the end of the thread's stack, and in WebAssembly 16 KiB above the
+clearing stops 20 KiB above the end of the thread's stack, and in WebAssembly 20 KiB above the
 lowest address the linker gives the main stack, so on a smaller stack, such as musl's default of
 128 KiB, it covers less rather than ending the process. Where it cannot find that end, as for a
 Linux main thread without `/proc` or a stack the system does not name for the thread, it clears
@@ -70,10 +70,11 @@ therefore overwrites 128 KiB of its stack, and the thread that held H0 starts ab
 the hash. A test on Linux shows that no block of a call stays on those stacks. Measured on x86-64,
 the code writes about 11 KiB deep in a release build and 89 KiB in an unoptimized one.
 
-Each of these threads runs on a stack of secret-protection-core's (`run_on_protected_stack`) of
+Each of these threads runs on a stack of secret-protection-core's (`spawn_on_protected_stack`) of
 512 KiB, asked to be locked, out of core dumps and out of child processes: on Unix pages of its
 own, wiped when the thread ends with the engine; on Windows a stack that the thread commits, locks
-and keeps out of error reports before its lane runs, and overwrites when it ends. Four of them lock
+and keeps out of error reports before its lane runs, and overwrites when it ends. The drop of the
+engine waits until the threads have ended and their stacks are wiped. Four of them lock
 2 MiB, within Linux's default limit of 8 MiB. A stack the system protects less, as under a lower
 lock limit, still runs its lane, and `NativeArgon2::is_locked`, `is_out_of_dumps` and
 `is_out_of_children` answer for the work area and the stacks together. Inside the strict work of
@@ -99,10 +100,10 @@ prints as hidden in `Debug` and has no `Display`. Errors carry counts, positions
 reference implementation's error numbers, never text that was passed in.
 
 Bytes derived from a secret, the verifier, the wallet check's digest and the cipher's states, are
-compared with ctutils, which does not stop at the first difference. On x86-64 and AArch64 it
-compares in assembly, and the release builds of these comparisons branch only on their lengths,
-which are public. Elsewhere, WebAssembly included, ctutils uses portable code that it calls best
-effort, and the engine that compiles WebAssembly may still branch on a byte.
+compared with secret-protection-core's `equal_bytes`, which reads every byte, whichever differ,
+with the `subtle` crate, whose barrier keeps the compiler from stopping at the first difference.
+The lengths are public. It is best effort: no language binds the timing of a processor, and the
+engine that compiles WebAssembly may still branch on a byte.
 
 ## What the crate cannot protect
 
@@ -132,9 +133,9 @@ effort, and the engine that compiles WebAssembly may still branch on a byte.
 ## Each system
 
 `protect::Secret`, `protect::Isolation::enter()` and `protect::write_secret` are those of
-[secret-protection-core](https://github.com/hobby-eng/secret-protection-core) 0.4: its
-[security policy](https://github.com/hobby-eng/secret-protection-core/blob/v0.4.0/SECURITY.md) and
-[technical guide](https://github.com/hobby-eng/secret-protection-core/blob/v0.4.0/docs/TECHNICAL.md)
+[secret-protection-core](https://github.com/hobby-eng/secret-protection-core) 0.5: its
+[security policy](https://github.com/hobby-eng/secret-protection-core/blob/c5e40ec7b57e4345ea271fc229e149706845c9ff/SECURITY.md) and
+[technical guide](https://github.com/hobby-eng/secret-protection-core/blob/c5e40ec7b57e4345ea271fc229e149706845c9ff/docs/TECHNICAL.md)
 say what each system offers a `Secret`, what isolation applies there, for which threads, and what it
 does not cover. A field of the isolation report is true only when reading the protection back
 confirmed it, and a refusal shows as `false`, never as an error. On every system, descriptors and
@@ -144,8 +145,7 @@ a socket can no longer connect, bind, listen or accept.
 
 What this crate adds to it:
 
-- The engine's threads, the four Argon2id lanes and the four threads that start each lane on its
-  protected stack and wait for it, eight in all, start in `NativeArgon2::new`. A program calls
+- The engine's four threads, the Argon2id lanes, start in `NativeArgon2::new`. A program calls
   `Isolation::enter()` before it, while it has one thread, so that the protections hold for the
   whole process, the lanes included. On Linux it also lets every `Secret` try the kernel's secret
   memory: secret-protection-core decides that once, at an `enter()` made while the process has one
@@ -168,10 +168,10 @@ What this crate adds to it:
   process itself, locking all memory, refusing new executable code, loading only DLLs that Microsoft
   signed, putting the filter on threads that already run, leaving the controlling terminal and a
   limit on the process's memory. A program that needs one takes secret-protection-core itself,
-  exactly the version this crate pins (0.4.0), and calls `Isolation::enter_with` with its
+  exactly the source this crate names, and calls `Isolation::enter_with` with its
   `Options`.
 - In WebAssembly a `Secret` is an ordinary heap buffer, wiped when it is dropped, and the clearing
-  after a call reaches only the main stack in linear memory, down to 16 KiB above its lowest
+  after a call reaches only the main stack in linear memory, down to 20 KiB above its lowest
   address. What the engine that runs the module keeps on its own stack and in registers, what lies
   deeper than the clearing and other threads' stacks stay in the instance until later calls
   overwrite them or the host ends it, which frees the memory without promising to overwrite it.

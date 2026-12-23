@@ -54,7 +54,7 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os(linux::NO_MEMORY_ROLE).is_some() {
-        linux::a_passphrase_under_a_low_memory_limit();
+        linux::texts_under_a_low_memory_limit();
         return;
     }
     // WebAssembly has no pages of its own to give a secret: it is a heap buffer there.
@@ -77,8 +77,8 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     run(
-        "a passphrase the system has no memory for is refused, and the program goes on",
-        linux::a_passphrase_the_system_has_no_memory_for_is_refused,
+        "a passphrase or password the system has no memory for is refused, and the program goes on",
+        linux::a_text_the_system_has_no_memory_for_is_refused,
     );
     #[cfg(not(target_arch = "wasm32"))]
     run(
@@ -150,8 +150,11 @@ fn the_work_area_lies_on_pages_of_its_own() {
     #[cfg(unix)]
     let bytes = (AREA_KIB as usize * 1024).next_multiple_of(page_size());
     #[cfg(target_os = "linux")]
-    let before = linux::mappings();
+    let (before, threads) = (linux::mappings(), linux::threads());
     let engine = NativeArgon2::new(AREA_KIB).unwrap();
+    // A thread for each lane and none beside them.
+    #[cfg(target_os = "linux")]
+    assert_eq!(linux::threads(), threads + 4);
     // Unix locks the area when RLIMIT_MEMLOCK holds all of its pages, and then each thread's stack
     // of 512 KiB while it holds that too: the engine is locked when the limit holds all of them.
     // Windows locks the area and each stack once the working set grew by their size, which the
@@ -210,7 +213,7 @@ mod linux {
     use std::process::Command;
 
     use mhfe_core::protect::Secret;
-    use mhfe_core::{Argon2Engine, Error, Phrase, wallet_check::Seed};
+    use mhfe_core::{Argon2Engine, Error, Password, Phrase, wallet_check::Seed};
 
     /// The variable that starts this program as the child of the lock-limit test.
     pub(super) const ROLE: &str = "MHFE_CORE_TEST_LOCK_LIMITS";
@@ -362,7 +365,7 @@ mod linux {
 
     /// In a child process, whose limit on its address space stays its own: a passphrase pasted
     /// from a large file on a system short of memory ended the program before.
-    pub(super) fn a_passphrase_the_system_has_no_memory_for_is_refused() {
+    pub(super) fn a_text_the_system_has_no_memory_for_is_refused() {
         let status = Command::new(std::env::current_exe().unwrap())
             .env(NO_MEMORY_ROLE, "child")
             .status()
@@ -373,23 +376,15 @@ mod linux {
     /// The child's part, under a limit 16 MiB above the address space in use: a passphrase of
     /// 64 MiB, its NFKD as long, and one of 10 MiB of combining marks out of canonical order,
     /// whose NFKD fits but not the second buffer that orders them, are refused with
-    /// `OutOfMemory`, and a short one still gives its seed.
-    pub(super) fn a_passphrase_under_a_low_memory_limit() {
+    /// `OutOfMemory`, and a short one still gives its seed. Then with no address space left and one
+    /// page that a dropped secret left behind: a password's NFKD takes it, and the page the
+    /// password is then held on is refused.
+    pub(super) fn texts_under_a_low_memory_limit() {
         let phrase = Phrase::from_entropy(&[0; 32]).unwrap();
         let passphrase = "a".repeat(64 << 20);
         // U+0301 (class 230) before U+0316 (class 220): every pair is out of order.
         let unordered = format!("a{}", "\u{301}\u{316}".repeat(10 << 18));
-        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
-        let pages: u64 = statm.split(' ').next().unwrap().parse().unwrap();
-        // SAFETY: sysconf takes an integer and touches no memory of this process.
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
-        let bytes = pages * page + (16 << 20);
-        let limit = libc::rlimit {
-            rlim_cur: bytes,
-            rlim_max: bytes,
-        };
-        // SAFETY: setrlimit reads the struct, which lives for the call.
-        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) }, 0);
+        leave_address_space(16 << 20);
         for passphrase in [&passphrase, &unordered] {
             assert_eq!(
                 Seed::derive(&phrase, passphrase).err(),
@@ -397,6 +392,38 @@ mod linux {
             );
         }
         assert!(Seed::derive(&phrase, "public").is_ok());
+
+        // Room for more secrets than pages left behind, made before no more can be.
+        let mut taken = Vec::with_capacity(4096);
+        leave_address_space(0);
+        while let Ok(secret) = Secret::try_with_capacity(1) {
+            assert!(taken.len() < taken.capacity(), "no end of pages");
+            taken.push(secret);
+        }
+        drop(taken.pop().unwrap());
+        assert_eq!(Password::new("public").err(), Some(Error::OutOfMemory));
+        drop(taken.pop().unwrap());
+        assert!(Password::new("public").is_ok());
+    }
+
+    /// How many threads this process has.
+    pub(super) fn threads() -> usize {
+        std::fs::read_dir("/proc/self/task").unwrap().count()
+    }
+
+    /// Lowers the limit on the address space to `bytes` above what is in use.
+    fn leave_address_space(bytes: u64) {
+        let statm = std::fs::read_to_string("/proc/self/statm").unwrap();
+        let pages: u64 = statm.split(' ').next().unwrap().parse().unwrap();
+        // SAFETY: sysconf takes an integer and touches no memory of this process.
+        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        let bytes = pages * page + bytes;
+        let limit = libc::rlimit {
+            rlim_cur: bytes,
+            rlim_max: bytes,
+        };
+        // SAFETY: setrlimit reads the struct, which lives for the call.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) }, 0);
     }
 
     /// In a child process: the limit stays its own, and so does a SIGBUS at a write to a page

@@ -6,6 +6,7 @@
 //! and reveals the length, but does not authenticate the password (a wrong one passes with
 //! probability about 2^-r for each length). A 24-word phrase fills `X` alone and has no verifier.
 
+use secret_protection_core::equal_bytes;
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
@@ -50,7 +51,7 @@ pub(crate) fn unpack(state: &[u8], words: usize) -> Result<&[u8], Error> {
     let (entropy, verifier) = state.split_at(entropy_of_words(words));
     if !verifier.is_empty() {
         let mut digest = Sha256::digest(entropy);
-        let matches = crate::same::same(verifier, &digest[..verifier.len()]);
+        let matches = equal_bytes(verifier, &digest[..verifier.len()]);
         digest.as_mut_slice().zeroize();
         if !matches {
             return Err(Error::VerifierMismatch);

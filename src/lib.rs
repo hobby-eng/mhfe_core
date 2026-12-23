@@ -14,10 +14,9 @@
 //!
 //! Native builds compute Argon2id with RustCrypto's `argon2` on four threads of their own,
 //! `NativeArgon2`, at every memory level from 0 to 21, and only on 64-bit targets; each runs on a
-//! protected stack of secret-protection-core's, started and waited for by a thread of its own that
-//! does none of the work, so that the engine has eight threads. A WebAssembly
-//! build has no engine of its own: the host implements [`Argon2Engine`] and refuses the levels it
-//! cannot reach when it is made, as a 32-bit WebAssembly host does above level 0.
+//! protected stack of secret-protection-core's. A WebAssembly build has no engine of its own: the
+//! host implements [`Argon2Engine`] and refuses the levels it cannot reach when it is made, as a
+//! 32-bit WebAssembly host does above level 0.
 //!
 //! The crate reads no input. It holds its secrets in buffers of secret-protection-core. Most lie in
 //! a [`protect::Secret`]: on Unix and Windows memory pages of its own, locked and kept out of core
@@ -33,7 +32,7 @@
 //! a secret past the standard library's output buffer. After each call that computes with a
 //! secret, but [`repair::Repaired::changes`] and those of [`protect`] and the engine, the crate
 //! overwrites 128 KiB of the stack below the caller's frame, in WebAssembly too. On Linux,
-//! Android, Apple's systems, Windows and WebAssembly the clearing stops 16 KiB above the end of the
+//! Android, Apple's systems, Windows and WebAssembly the clearing stops 20 KiB above the end of the
 //! stack, so on a smaller one, such as musl's default of 128 KiB, it covers less rather than
 //! ending the process, and where it cannot find that end it clears nothing; a whole clearing needs
 //! about 150 KiB of free stack in an optimized build. SECURITY.md says more.
@@ -100,7 +99,6 @@ mod phrase;
 pub mod protect;
 mod recovery;
 pub mod repair;
-mod same;
 mod stack;
 mod suite;
 // The unit tests include the integration tests' corpus helpers, which name the crate so.

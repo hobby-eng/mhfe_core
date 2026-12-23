@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+Same specification 0.7.0, same containers, readings, repair words and check words as 0.5.0.
+
+### Library
+
+- `protect` is secret-protection-core at a commit after its 0.5.0. The 0.5 line changes
+  types that a program uses with this crate: `Protection::ALL` is four entries longer, so code that
+  names its type, `[Protection; 21]`, no longer compiles, and `Options::limit_memory` takes a `u32`
+  where it took a `u16`. So this crate's next version is 0.6.0. Its changelog has the rest.
+- The repair words come from reed-solomon-core at a commit after its 0.5.0.
+- `Cargo.toml` names both commits on GitHub, `c5e40ec` and `4c33563`. Until both crates release them,
+  this one can be neither released nor published on crates.io. A program that uses
+  secret-protection-core itself shares the copy only when it names the same repository and `rev`.
+- The native engine has four threads where it had eight: a lane's stack no longer needs a thread that
+  waits for it. Dropping the engine now waits until the four have ended and their stacks are wiped.
+- `Password::new` returns `Error::OutOfMemory` where the system has no memory for the page the
+  password is held on. Before, that ended the program.
+- The verifier, the wallet check's digest and the cipher's states are compared with
+  secret-protection-core's `equal_bytes`. This crate's own comparisons, on `ctutils`, are gone.
+- The documents say that the clearing of the stack stops 20 KiB above its end, as it does since
+  0.5.0, where they still said 16 KiB.
+
 ### Repository
 
 - `docs/API.md` lists every public item with its documentation and declaration, its fields,
@@ -9,6 +30,10 @@
   `cargo xtask public-api --write` writes it from the sources, and `cargo xtask check`, which CI
   runs, refuses it when it differs from them. It replaces `docs/public-api.txt`, which named the
   items alone.
+- The three lockfiles take the newest versions of the other dependencies: serde 1.0.230, as 1.0.229
+  was withdrawn, block-buffer 0.12.3, cpufeatures 0.3.2, hybrid-array 0.4.16 and libc 0.2.192 among
+  them. CI takes dprint 0.67.2 with its newest plugins, and the release's fuzz runs
+  nightly-2026-12-19.
 
 ## 0.5.0 (2026-12-07)
 

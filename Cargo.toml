@@ -33,19 +33,22 @@ sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 # same tables.
 unicode-normalization = { version = ">=0.1.26, <0.1.27", default-features = false }
 zeroize = "1.9"
-# Comparisons of bytes derived from a secret, with no exit at the first difference; digest already
-# brings it.
-ctutils = "0.4"
 # Pages for secrets and for the work area of Argon2id, the isolation of the process, the secret
-# writer, the clearing of stacks after secret work and the NFKD of a password or passphrase written
-# straight into a `Secret` (`nfkd`): `protect` passes its `Secret`, `SecretError`, `Isolation` and
-# `write_secret` on. Exact, not a caret: the safety of every secret rests on it, so a new version of
-# it reaches the programs that use this crate only with a release of this crate tested with it.
-secret-protection-core = { version = "=0.4.0", features = ["nfkd"] }
+# writer, the clearing of stacks after secret work, the comparison of bytes derived from a secret and
+# the NFKD of a password or passphrase written straight into a `Secret` (`nfkd`): `protect` passes
+# its `Secret`, `SecretError`, `Isolation` and `write_secret` on. Exact, not a caret: the safety of
+# every secret rests on it, so a new version of it reaches the programs that use this crate only
+# with a release of this crate tested with it. The commit is one after 0.5.0, whose calls this crate
+# needs, and the source reed-solomon-core names too, so that both share one copy. Until releases of
+# both have them, this crate can be neither released nor published on crates.io; a release takes
+# `git` and `rev` out here and below.
+secret-protection-core = { version = "=0.5.0", git = "https://github.com/hobby-eng/secret-protection-core", rev = "c5e40ec7b57e4345ea271fc229e149706845c9ff", features = [
+  "nfkd",
+] }
 # The code of the repair words, MHFE-REPAIR-1: the cyclic Reed–Solomon code over GF(2^11), one
 # card a word, on the caller's memory (`CyclicWords`). Its default feature `protect` clears the
 # stack after its calls through the same secret-protection-core. Exact, not a caret, as above.
-reed-solomon-core = "=0.4.0"
+reed-solomon-core = { version = "=0.5.0", git = "https://github.com/hobby-eng/reed-solomon-core", rev = "4c33563b7541d1e476ab0ef218a20d061fc0a663" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Argon2id for the native engine; a WebAssembly host supplies its own. Exact, not a caret: every tag
@@ -61,7 +64,7 @@ serde_json = "1"
 # The tests check from outside what the protection crate does: system calls on Unix, and on
 # Windows the working set and the access lists of the process and its threads.
 [target.'cfg(unix)'.dev-dependencies]
-libc = "0.2.191"
+libc = "0.2.192"
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.101", features = [
