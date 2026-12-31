@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+Same specification 0.7.0, same containers, readings, repair words and check words as 0.5.0.
+
+### Library
+
+- `protect` is secret-protection-core 0.5.0 as released on 2026-12-30. The 0.5 line changes
+  types that a program uses with this crate: `Protection::ALL` is four entries longer, so code that
+  names its type, `[Protection; 21]`, no longer compiles, and `Options::limit_memory` takes a `u32`
+  where it took a `u16`. So this crate's next version is 0.6.0. Its changelog has the rest.
+- On Linux on x86-64 and AArch64, making a buffer could take away memory that the system had just
+  given to another thread, so that the program crashed or lost data. It took a process whose buffers
+  lie in the kernel's secret memory, more of them than the lock limit allows (`ulimit -l`), and
+  another thread that asked for memory at the same moment. secret-protection-core 0.5.0 mends it.
+- The repair words come from reed-solomon-core 0.5.1.
+- Both crates come from their signed tags on GitHub. Until they are on crates.io, this one cannot be
+  published there. A program that uses secret-protection-core itself shares the copy only when it
+  names the same repository and `tag`. The tag `v0.5.0` stood on earlier commits before 2026-12-30:
+  a `Cargo.lock` that has one of them needs `cargo update secret-protection-core`.
+- The native engine has four threads where it had eight: a lane's stack no longer needs a thread that
+  waits for it. Dropping the engine now waits until the four have ended and their stacks are wiped.
+- `Password::new` returns `Error::OutOfMemory` where the system has no memory for the page the
+  password is held on. Before, that ended the program.
+- The verifier, the wallet check's digest and the cipher's states are compared with
+  secret-protection-core's `equal_bytes`. This crate's own comparisons, on `ctutils`, are gone.
+- The documents of the native engine say when `std::process::Command` counts as a `fork` while an
+  engine lives, and that strict work of secret-protection-core holds the work area to its guarantees
+  as it does the threads' stacks.
+- The documents say that the clearing of the stack stops 20 KiB above its end, as it does since
+  0.5.0, where they still said 16 KiB.
+
 ### Repository
 
 - `docs/API.md` lists every public item with its documentation and declaration, its fields,
@@ -9,6 +38,10 @@
   `cargo xtask public-api --write` writes it from the sources, and `cargo xtask check`, which CI
   runs, refuses it when it differs from them. It replaces `docs/public-api.txt`, which named the
   items alone.
+- The three lockfiles take the newest versions of the other dependencies: serde 1.0.230, as 1.0.229
+  was withdrawn, block-buffer 0.12.3, cpufeatures 0.3.2, hybrid-array 0.4.16 and libc 0.2.192 among
+  them. CI takes dprint 0.67.2 with its newest plugins, and the release's fuzz runs
+  nightly-2026-12-19.
 
 ## 0.5.0 (2026-12-07)
 

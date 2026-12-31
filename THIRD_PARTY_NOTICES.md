@@ -41,12 +41,10 @@ Direct dependencies, each for one need:
 - `unicode-normalization` 0.1.26, `(MIT OR Apache-2.0) AND Unicode-3.0`: Unicode 18.0.0's tables,
   for the NFKD of a password and a passphrase and the check of assigned characters.
 - `zeroize` 1.9.2, `Apache-2.0 OR MIT`: wiping.
-- `ctutils` 0.4.9, `Apache-2.0 OR MIT`: comparisons of bytes derived from a secret, with no exit at
-  the first difference. `digest` already brings it, so it adds no code.
-- `secret-protection-core` 0.4.0, `MIT OR Apache-2.0`: the memory pages of secrets and of the
-  Argon2id work area, the isolation of the process, the secret writer, the clearing of stacks and
-  the NFKD of a password and a passphrase.
-- `reed-solomon-core` 0.4.0, `MIT OR Apache-2.0`: the Reed–Solomon code of the repair words.
+- `secret-protection-core` 0.5.0, `MIT OR Apache-2.0`: the memory pages of secrets and of the
+  Argon2id work area, the isolation of the process, the secret writer, the clearing of stacks, the
+  comparison of bytes derived from a secret and the NFKD of a password and a passphrase.
+- `reed-solomon-core` 0.5.1, `MIT OR Apache-2.0`: the Reed–Solomon code of the repair words.
 - `rayon` 1.12.0, `MIT OR Apache-2.0`, on native targets: the native engine's own pool of threads
   for the Argon2id lanes.
 
@@ -54,12 +52,13 @@ Crates they bring in:
 
 - `CC0-1.0`: `bitcoin_hashes` 0.14.101, `hex-conservative` 0.2.3.
 - `MIT OR Apache-2.0`, or the same two in the other order: `arrayvec` 0.7.9, `base64ct` 1.8.3,
-  `block-buffer` 0.12.1, `cfg-if` 1.0.5, `cmov` 0.5.4, `cpufeatures` 0.3.1, `crossbeam-deque` 0.8.8,
-  `crossbeam-epoch` 0.9.21, `crossbeam-utils` 0.8.23, `crypto-common` 0.2.2,
-  `digest` 0.11.3, `either` 1.19.0, `enumflags2` 0.7.12 (on Linux), `hybrid-array` 0.4.15,
-  `landlock` 0.4.8 (on Linux), `libc` 0.2.191 (on Unix systems), `rayon-core` 1.13.0, `thiserror`
+  `block-buffer` 0.12.3, `cfg-if` 1.0.5, `cmov` 0.5.4, `cpufeatures` 0.3.2, `crossbeam-deque` 0.8.8,
+  `crossbeam-epoch` 0.9.21, `crossbeam-utils` 0.8.23, `crypto-common` 0.2.2, `ctutils` 0.4.9,
+  `digest` 0.11.3, `either` 1.19.0, `enumflags2` 0.7.12 (on Linux), `hybrid-array` 0.4.16,
+  `landlock` 0.4.8 (on Linux), `libc` 0.2.192 (on Unix systems), `rayon-core` 1.13.0, `thiserror`
   2.0.21 (on Linux), `typenum` 1.20.1, `windows-link` 0.101.0 and `windows-sys` 0.101.0 (on Windows).
 - `Zlib OR Apache-2.0 OR MIT`: `tinyvec` 1.13.3.
+- `BSD-3-Clause`: `subtle` 2.6.1, through `secret-protection-core`.
 - At build time only, `MIT OR Apache-2.0` or `Apache-2.0 OR MIT`: `zeroize_derive` 1.5.0,
   `enumflags2_derive` 0.7.12 and `thiserror-impl` 2.0.21 (for Linux), `proc-macro2` 1.0.107,
   `quote` 1.0.47, `syn` 2.0.119 and 3.0.10 (3.0.10 for Linux); and `unicode-ident` 1.0.27,

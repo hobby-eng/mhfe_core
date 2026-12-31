@@ -20,10 +20,9 @@ check of a 24-word phrase's BIP39 seed; [`repair`], repair words for a container
 
 Native builds compute Argon2id with RustCrypto's `argon2` on four threads of their own,
 `NativeArgon2`, at every memory level from 0 to 21, and only on 64-bit targets; each runs on a
-protected stack of secret-protection-core's, started and waited for by a thread of its own that
-does none of the work, so that the engine has eight threads. A WebAssembly
-build has no engine of its own: the host implements [`Argon2Engine`] and refuses the levels it
-cannot reach when it is made, as a 32-bit WebAssembly host does above level 0.
+protected stack of secret-protection-core's. A WebAssembly build has no engine of its own: the
+host implements [`Argon2Engine`] and refuses the levels it cannot reach when it is made, as a
+32-bit WebAssembly host does above level 0.
 
 The crate reads no input. It holds its secrets in buffers of secret-protection-core. Most lie in
 a [`protect::Secret`]: on Unix and Windows memory pages of its own, locked and kept out of core
@@ -39,7 +38,7 @@ leaving the process and reports what holds, and in a native build `protect::writ
 a secret past the standard library's output buffer. After each call that computes with a
 secret, but [`repair::Repaired::changes`] and those of [`protect`] and the engine, the crate
 overwrites 128 KiB of the stack below the caller's frame, in WebAssembly too. On Linux,
-Android, Apple's systems, Windows and WebAssembly the clearing stops 16 KiB above the end of the
+Android, Apple's systems, Windows and WebAssembly the clearing stops 20 KiB above the end of the
 stack, so on a smaller one, such as musl's default of 128 KiB, it covers less rather than
 ending the process, and where it cannot find that end it clears nothing; a whole clearing needs
 about 150 KiB of free stack in an optimized build. SECURITY.md says more.
@@ -226,9 +225,10 @@ build. Its work area lies on memory pages of its own, kept out of core dumps and
 process where the system allows it. Each thread runs on a protected stack of
 secret-protection-core's, as protected as the system allows: on Unix pages of its own, wiped
 when the thread ends; on Windows a stack that the thread commits, locks and keeps out of error
-reports before its lane runs and overwrites when it ends. A thread of its own that does none of
-the work starts and waits for each, so that the engine has eight threads; no process may `fork`
-while an engine lives. After every call the area is wiped and each thread overwrites its stack.
+reports before its lane runs and overwrites when it ends. No process may `fork` while an engine
+lives, also through `std::process::Command`, which forks on Android and elsewhere on Unix where
+`posix_spawn` cannot do what the command asks, such as `pre_exec`, another user or a `PATH` of
+its own. After every call the area is wiped and each thread overwrites its stack.
 
 ```rust
 #[cfg(not(target_arch = "wasm32"))]
@@ -246,19 +246,18 @@ Implements `Argon2Engine`.
 pub fn new(memory_kib: u32) -> Result<Self, Error>
 ```
 
-Reserves `memory_kib` KiB once, for every call, and starts the eight threads, the four lanes
-and the four that start them; a call with more memory is [`Error::OutOfMemory`], as are
-0 KiB and a reservation the system refuses, and a thread it refuses is
-[`Error::Argon2Failed`]. The host encodes the password first, so that a refused one costs no
-reservation. It estimates no free memory: a reservation the system grants can still end the
-process when it is used (overcommit; the OOM or low-memory killer, jetsam), so the host
-checks free memory before (the specification's "Resources").
+Reserves `memory_kib` KiB once, for every call, and starts the four threads; a call with
+more memory is [`Error::OutOfMemory`], as are 0 KiB and a reservation the system refuses,
+and a thread it refuses is [`Error::Argon2Failed`]. The host encodes the password first, so
+that a refused one costs no reservation. It estimates no free memory: a reservation the
+system grants can still end the process when it is used (overcommit; the OOM or low-memory
+killer, jetsam), so the host checks free memory before (the specification's "Resources").
 
 The threads start here, so a host calls [`crate::protect::Isolation::enter`] first: it
 needs a process of one thread to hold for the whole process, and the threads inherit it
 from the thread that makes the engine, not from the one that calls `argon2id`. So where it
 holds for the calling thread only (Android, or Linux with other threads), that thread makes
-the engine. They end soon after the engine is dropped, not by the time the drop returns.
+the engine. The engine's drop waits until they have ended and their stacks are wiped.
 
 The area is locked where the system lets all of it be locked, which also commits it: on
 Linux, Android, macOS and iOS when RLIMIT_MEMLOCK is at least its size, on Windows when
@@ -266,8 +265,9 @@ Linux, Android, macOS and iOS when RLIMIT_MEMLOCK is at least its size, on Windo
 stack of 512 KiB is locked where the limit holds it too, and asked to be out of core dumps,
 on Windows out of error reports, and out of child processes; a stack the system protects
 less still runs its lane, and the queries below say so. In secret-protection-core's strict
-work, every stack has at least what that work requires, else the engine is refused as a
-thread the system refused.
+work, the area and every stack have at least what that work requires, else the engine is
+refused: for the area as a reservation the system refused, for a stack as a thread it
+refused.
 
 #### `NativeArgon2::is_locked`
 
@@ -370,7 +370,8 @@ pub enum Error {
     /// The new container did not decrypt to the original: nothing was released.
     CreationCheckFailed,
     /// Not enough memory: the work area of Argon2id could not be reserved or is smaller than a
-    /// call asks, or the system gave none for the NFKD of a password or passphrase.
+    /// call asks, or the system gave none for the NFKD of a password or passphrase or for the page
+    /// that holds the password.
     OutOfMemory,
     /// A BIP39 passphrase whose NFKD is longer than any buffer of this system can be.
     PassphraseTooLong {
@@ -425,8 +426,8 @@ Encodes `text`, the password as typed, without case folding, trimming or any oth
 Errors, in this order: [`Error::ForbiddenCharacter`], [`Error::UnassignedCharacter`],
 [`Error::EmptyPassword`], [`Error::PasswordTooLong`]; a password is never truncated, and one
 that is too long is refused before it is written. [`Error::OutOfMemory`] where the system
-gives no memory for its NFKD; the page that then holds it ends the program where there is
-none for it, as a `Vec` does.
+gives no memory for its NFKD or for the page that then holds it, or, in
+secret-protection-core's strict work, none protected as that work requires.
 
 A host whose input is UTF-16 or bytes converts it strictly, an unpaired surrogate or
 invalid UTF-8 refused rather than replaced by U+FFFD or `?`, into a
@@ -844,7 +845,7 @@ own secrets too, such as a typed line or a row of output, and [`SecretError`], i
 [`Isolation`], what the process does against a secret leaving it; and, in a native build,
 `write_secret`, the output of a secret. What each does on each system, and the rest of that
 crate, such as the options of isolation, a worker process and hidden terminal input, is in its
-own documentation; a host that needs the rest takes exactly the version this crate pins, 0.4.0.
+own documentation; a host that needs the rest takes it from exactly the source this crate names.
 
 ### Re-export `write_secret`
 

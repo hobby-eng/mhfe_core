@@ -38,8 +38,8 @@ impl Password {
     /// Errors, in this order: [`Error::ForbiddenCharacter`], [`Error::UnassignedCharacter`],
     /// [`Error::EmptyPassword`], [`Error::PasswordTooLong`]; a password is never truncated, and one
     /// that is too long is refused before it is written. [`Error::OutOfMemory`] where the system
-    /// gives no memory for its NFKD; the page that then holds it ends the program where there is
-    /// none for it, as a `Vec` does.
+    /// gives no memory for its NFKD or for the page that then holds it, or, in
+    /// secret-protection-core's strict work, none protected as that work requires.
     ///
     /// A host whose input is UTF-16 or bytes converts it strictly, an unpaired surrogate or
     /// invalid UTF-8 refused rather than replaced by U+FFFD or `?`, into a
@@ -95,7 +95,8 @@ impl Password {
                 let written = nfkd.write().map_err(|_| Error::OutOfMemory)?;
                 // A page at most, which is closed once the copy is in; the open NFKD is wiped
                 // when it is dropped here.
-                let mut encoded = ClosedSecret::preferring_lock(bytes);
+                let mut encoded =
+                    ClosedSecret::try_preferring_lock(bytes).map_err(|_| Error::OutOfMemory)?;
                 encoded
                     .push(written.as_bytes())
                     .map_err(|_| Error::OutOfMemory)?;

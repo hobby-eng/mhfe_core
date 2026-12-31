@@ -124,7 +124,6 @@ impl fmt::Debug for Check {
     }
 }
 
-/// [`check_word`] for five indexes below 7,776.
 /// The check word's index for the five drawn indexes that `drawn` gives by their place, read one
 /// at a time where they are kept, with no copy of them all.
 fn check_index(drawn: impl Fn(usize) -> u16) -> u16 {

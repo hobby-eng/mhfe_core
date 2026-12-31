@@ -69,7 +69,8 @@ pub enum Error {
     /// The new container did not decrypt to the original: nothing was released.
     CreationCheckFailed,
     /// Not enough memory: the work area of Argon2id could not be reserved or is smaller than a
-    /// call asks, or the system gave none for the NFKD of a password or passphrase.
+    /// call asks, or the system gave none for the NFKD of a password or passphrase or for the page
+    /// that holds the password.
     OutOfMemory,
     /// A BIP39 passphrase whose NFKD is longer than any buffer of this system can be.
     PassphraseTooLong {

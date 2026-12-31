@@ -22,13 +22,13 @@
 
 use std::fmt;
 
+use secret_protection_core::{Nfkd, equal_bytes};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use crate::packing::{STATE_BYTES, STATE_WORDS};
 use crate::protect::Secret;
 use crate::{Error, Phrase, stack};
-use secret_protection_core::Nfkd;
 
 /// The domain tag, which keeps the check apart from every other hash of the seed.
 const DOMAIN: &[u8] = b"MHFE-WALLET-CHECK-SEED-1";
@@ -132,7 +132,7 @@ fn digest(seed: &[u8]) -> [u8; 32] {
 /// is wiped.
 fn seed_passes(seed: &[u8]) -> bool {
     let mut digest = digest(seed);
-    let passes = crate::same::all_zero(&digest[..CHECK_BITS / 8]);
+    let passes = equal_bytes(&digest[..CHECK_BITS / 8], &[0; CHECK_BITS / 8]);
     digest.zeroize();
     passes
 }
