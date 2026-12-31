@@ -1,0 +1,9 @@
+[package]
+name = "aud017-probe"
+version = "0.0.0"
+publish = false
+edition = "2024"
+[workspace]
+[dependencies]
+mhfe-core = { path = "../../../../.." }
+libc = "0.2"

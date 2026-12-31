@@ -25,5 +25,9 @@ AUD-001 reviewed the earlier mhfe-core 0.1.0, which was withdrawn from crates.io
 | [AUD-014](0.5.0.md#aud-014) | [0.5.0](0.5.0.md) | 2026-12-07 | `1001712` | FAIL |
 | [AUD-015](0.5.0.md#aud-015) | [0.5.0](0.5.0.md) | 2026-12-07 | `e480ee2` | FAIL |
 | [AUD-016](0.5.0.md#aud-016) | [0.5.0](0.5.0.md) | 2026-12-07 | `f9c54fb` | FAIL |
+| [AUD-017](0.6.0.md#aud-017) | [0.6.0](0.6.0.md) | 2026-12-31 | `4d71a69` and uncommitted changes | FAIL |
+| [AUD-017-R1](0.6.0.md#aud-017-r1) | [0.6.0](0.6.0.md) | 2026-12-31 | `4d71a69` and uncommitted changes | FAIL |
+| [AUD-017-R2](0.6.0.md#aud-017-r2) | [0.6.0](0.6.0.md) | 2026-12-31 | `4d71a69` and uncommitted changes | FAIL |
+| [AUD-017-R3](0.6.0.md#aud-017-r3) | [0.6.0](0.6.0.md) | 2026-12-31 | `872ad85` | PASS |
 
 Documentation-only privacy amendment of 2026-11-26 (AUD-011-DOC002): AUD-002's report and its JSON state decisions without naming who took them or where. Findings, statuses, results, counts, hashes and times are unchanged; the recorded command lines keep their text. The inventory of AUD-004 gives the SHA-256 of AUD-002's files as they were at its own reviewed commit.
