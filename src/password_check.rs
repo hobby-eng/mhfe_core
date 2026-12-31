@@ -15,7 +15,6 @@
 
 use std::fmt;
 
-use crate::protect::Secret;
 use crate::stack;
 
 /// The EFF large wordlist (`vendor/eff-large-wordlist/`, SHA-256 `addd3553…`), the words as
@@ -83,27 +82,24 @@ impl Check {
     /// is still a valid MHFE password as typed.
     pub fn of(password: &str) -> Self {
         stack::cleared(|| {
-            let tokens = password.split(' ');
-            if tokens.clone().count() != WORDS {
+            if password.split(' ').count() != WORDS {
                 return Self::NotApplicable;
             }
-            // The indexes reveal the password.
-            let mut indexes = Secret::zeroed(2 * WORDS);
-            let (slots, _) = indexes.as_mut_bytes().as_chunks_mut();
-            for (slot, token) in slots.iter_mut().zip(tokens) {
-                *slot = index_of(token).unwrap_or(ERASED).to_be_bytes();
-            }
-            Self::of_indexes(indexes.as_bytes().as_chunks().0)
+            // The indexes reveal the password, so each is looked up where it is needed and none is
+            // kept.
+            Self::of_indexes(|position| {
+                let token = password.split(' ').nth(position);
+                token.and_then(index_of).unwrap_or(ERASED)
+            })
         })
     }
 
-    /// The outcome for the six `indexes`, big-endian.
-    fn of_indexes(indexes: &[[u8; 2]]) -> Self {
-        let at = |position: usize| u16::from_be_bytes(indexes[position]);
-        let restored = |position: usize| EFF_WORDS[restored_index(at, position)];
+    /// The outcome for the six indexes that `at` gives by their place.
+    fn of_indexes(at: impl Fn(usize) -> u16) -> Self {
+        let restored = |position: usize| EFF_WORDS[restored_index(&at, position)];
         let mut erased = (0..WORDS).filter(|&position| at(position) == ERASED);
         match (erased.next(), erased.next()) {
-            (None, _) if restored_index(at, DRAWN_WORDS) == usize::from(at(DRAWN_WORDS)) => {
+            (None, _) if restored_index(&at, DRAWN_WORDS) == usize::from(at(DRAWN_WORDS)) => {
                 Self::Fits
             }
             (None, _) => Self::Mismatch {

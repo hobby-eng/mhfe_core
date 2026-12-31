@@ -76,6 +76,7 @@ fuzz_target!(|data: &[u8]| {
             phrase.as_str()
         );
         assert_eq!(phrase.as_str().split(' ').count(), phrase.words());
-        assert!(!phrase.other_detected_lengths().contains(&phrase.words()));
+        let others = phrase.other_detected_lengths();
+        assert!(others.is_ok_and(|others| !others.contains(&phrase.words())));
     }
 });

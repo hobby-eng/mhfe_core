@@ -12,7 +12,7 @@
 
 use reed_solomon_core::{CyclicWords, Field};
 
-use super::{Card, zeros};
+use super::{Card, Error, zeros};
 
 /// The most repair words a card has.
 const MAX_PARITY: usize = Card::SIZES[Card::SIZES.len() - 1];
@@ -57,7 +57,7 @@ pub(super) fn parity(data: &[u16], parity: &mut [u16]) {
 
 /// Writes into `corrected` the repair of `received`, whose `unreadable` positions, in rising
 /// order, are known: the codeword within 2e + s <= k, the only one there, as the code's minimum
-/// distance is k + 1. False when there is none.
+/// distance is k + 1. False when there is none. Errors: [`Error::OutOfMemory`].
 #[expect(
     clippy::expect_used,
     reason = "the marks rise and lie in the word, and every word read is below 2,048"
@@ -67,14 +67,14 @@ pub(super) fn repair(
     unreadable: &[usize],
     k: usize,
     corrected: &mut [u16],
-) -> bool {
+) -> Result<bool, Error> {
     corrected.copy_from_slice(received);
-    let mut room = zeros(ROOM);
-    with_code(received.len() - k, k, |code| {
+    let mut room = zeros(ROOM)?;
+    let correction = with_code(received.len() - k, k, |code| {
         code.correct_word(corrected, unreadable, &mut room)
     })
-    .expect("a word read from a card and its container is a word to correct")
-    .is_some()
+    .expect("a word read from a card and its container is a word to correct");
+    Ok(correction.is_some())
 }
 
 #[cfg(test)]
@@ -140,7 +140,10 @@ mod tests {
                         received[position] ^= 1 + next(FIELD_SIZE - 1) as u16;
                     }
                     let mut repaired = vec![0u16; codeword.len()];
-                    assert!(repair(&received, &unreadable, count, &mut repaired));
+                    assert_eq!(
+                        repair(&received, &unreadable, count, &mut repaired),
+                        Ok(true)
+                    );
                     assert_eq!(repaired, codeword);
                 }
             }

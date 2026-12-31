@@ -34,7 +34,7 @@ as the source writes it: the fields, variants and trait items it shows, the item
 `impl` blocks and the traits it implements. `cargo xtask public-api --write` writes this file from \
 the sources, and `cargo xtask check` refuses it when it differs from them, so it is never edited by \
 hand. Links in the documentation are rustdoc's; [docs.rs](https://docs.rs/mhfe-core) shows them \
-followed.";
+followed, for the versions on crates.io.";
 /// The public enums that may stay exhaustive, by their paths in the crate: the outcomes of the
 /// frozen MHFE-PASSWORD-CHECK-1.
 const EXHAUSTIVE: &[&str] = &["password_check::Check"];
@@ -45,7 +45,7 @@ const REFUSED_ATTRIBUTES: &[&str] = &["macro_export", "doc(hidden)"];
 /// The modules a `pub use` may not start from: the check follows a path down from its file only.
 const UNREAD_MODULES: &[&str] = &["crate", "self", "super"];
 /// The crates whose items a `pub use` may pass on as they are: the protection crate, whose
-/// `Secret`, `Isolation` and `write_secret` are `protect`'s.
+/// `Secret`, `Isolation` and `write_secret` are `protect`'s, and which the root passes on whole.
 const EXTERNAL: &[&str] = &["secret_protection_core"];
 
 /// Writes the reference with `--write`, else checks it against the sources.
@@ -457,8 +457,14 @@ fn exports_of<'a>(rest: &'a str, file: &str) -> Option<(String, Vec<(&'a str, &'
 }
 
 /// The crate and the public names of a `pub use` of items of a crate of EXTERNAL,
-/// `krate::{A, B as C}` or `krate::A`; `None` for any other `use`.
+/// `krate::{A, B as C}` or `krate::A`, or of the crate itself, `krate`, whose name is then the
+/// crate's; `None` for any other `use`.
 fn external(rest: &str) -> Option<(&str, Vec<&str>)> {
+    if let Some(krate) = rest.strip_suffix(';')
+        && EXTERNAL.contains(&krate)
+    {
+        return Some((krate, vec![krate]));
+    }
     let (prefix, names) = use_tree(rest)?;
     let krate = prefix.split("::").next()?;
     let names = names.into_iter().map(|(_, alias)| alias).collect();
@@ -624,6 +630,12 @@ mod tests {
         assert!(reference.contains(
             "### Re-export `Buffer`\n\n```rust\npub use secret_protection_core::Buffer;\n```\n\n\
              secret-protection-core defines it"
+        ));
+        let whole = sources["src/protect.rs"].replace("::{Isolation, Secret as Buffer};", ";");
+        sources.insert("src/protect.rs".to_owned(), whole);
+        let whole_reference = reference_of(&sources).unwrap_or_default();
+        assert!(whole_reference.contains(
+            "### Re-export `secret_protection_core`\n\n```rust\npub use secret_protection_core;\n```\n"
         ));
         let other = sources["src/protect.rs"].replace("secret_protection_core", "other_crate");
         sources.insert("src/protect.rs".to_owned(), other);

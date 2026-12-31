@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-31)
 
 Same specification 0.7.0, same containers, readings, repair words and check words as 0.5.0.
 
@@ -9,7 +9,17 @@ Same specification 0.7.0, same containers, readings, repair words and check word
 - `protect` is secret-protection-core 0.5.0 as released on 2026-12-30. The 0.5 line changes
   types that a program uses with this crate: `Protection::ALL` is four entries longer, so code that
   names its type, `[Protection; 21]`, no longer compiles, and `Options::limit_memory` takes a `u32`
-  where it took a `u16`. So this crate's next version is 0.6.0. Its changelog has the rest.
+  where it took a `u16`. So this version is 0.6.0. The changelog of
+  secret-protection-core has the rest.
+- `mhfe_core::secret_protection_core` is the whole of that crate. A program that needs more of it
+  than `protect` has, such as the options of the isolation, strict work or hidden terminal input,
+  no longer names it as a dependency of its own.
+- Where the system has no memory for the pages of a secret, reading or making a phrase, a card, a
+  repair, a seed, a container and a recovery return `OutOfMemory`. Before, that ended the program,
+  and the other secrets it held were not wiped. `repair::Error::OutOfMemory` is new, and
+  `Phrase::other_detected_lengths` returns a `Result`: an API change.
+- `password_check::Check::of` keeps no list of the words' numbers any more, so it needs no memory
+  for one.
 - On Linux on x86-64 and AArch64, making a buffer could take away memory that the system had just
   given to another thread, so that the program crashed or lost data. It took a process whose buffers
   lie in the kernel's secret memory, more of them than the lock limit allows (`ulimit -l`), and
@@ -33,6 +43,12 @@ Same specification 0.7.0, same containers, readings, repair words and check word
 
 ### Repository
 
+- New tests make the engine and every operation in strict work, take away all memory for secrets
+  before each operation and give it back page by page, and refuse the closing of a password's page.
+- While a dependency comes from GitHub, a release holds an attested archive of the source in place of
+  the package, which Cargo cannot make then.
+- The RustSec workflow looks up secret-protection-core and reed-solomon-core too: `cargo audit` skips
+  a crate that comes from GitHub.
 - `docs/API.md` lists every public item with its documentation and declaration, its fields,
   variants or trait items, the items of its `impl` blocks and the traits it implements.
   `cargo xtask public-api --write` writes it from the sources, and `cargo xtask check`, which CI

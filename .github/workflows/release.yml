@@ -1,9 +1,9 @@
 name: Release
 
 # For a version tag: the fast checks and the fuzz targets on the tagged commit, then a draft
-# release with the crate's package and its build-provenance attestation. vectors.yml replays the
-# corpora at full cost for the same tag on its own; the maintainer signs the draft and publishes
-# the crate only after both passed.
+# release with the crate's package, or its source while a dependency comes from git, and the
+# build-provenance attestation. vectors.yml replays the corpora at full cost for the same tag on
+# its own; the maintainer signs the draft and publishes the crate only after both passed.
 on:
   push:
     tags:
@@ -77,12 +77,19 @@ jobs:
           awk -v version="$version" '/^## / { inside = ($2 == version); next } inside' \
             CHANGELOG.md > notes/notes.md
           test -s notes/notes.md
-      - name: Package the crate and verify its build
+      # Cargo packages no crate with a dependency that only git has: the release then holds the
+      # tag's tracked files, which `checks` built and tested, and nothing goes to crates.io.
+      - name: Package the crate and verify its build, or archive its source
         run: |
-          cargo package --locked
           mkdir release
-          cp target/package/*.crate release/
-          (cd release && sha256sum -- *.crate > SHA256SUMS && cat SHA256SUMS)
+          if grep '^source = "git+' Cargo.lock; then
+            name="mhfe-core-${GITHUB_REF_NAME#v}"
+            git archive --format=tar.gz --prefix="$name/" --output="release/$name.tar.gz" HEAD
+          else
+            cargo package --locked
+            cp target/package/*.crate release/
+          fi
+          (cd release && sha256sum -- mhfe-core-* > SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-package
@@ -113,7 +120,7 @@ jobs:
       - name: Generate the build-provenance attestation
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: "release/*.crate"
+          subject-path: "release/mhfe-core-*"
 
   # The signing key stays on the maintainer's computer: the release is published, and the crate
   # sent to crates.io, only after the package is checked and signed there.

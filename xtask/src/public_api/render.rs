@@ -66,7 +66,11 @@ fn push_item(text: &mut String, item: &Public) {
     let mut code = shown(&item.attributes);
     match &item.external {
         Some(krate) => {
-            code.push(format!("pub use {krate}::{};", item.name));
+            code.push(if item.name == *krate {
+                format!("pub use {krate};")
+            } else {
+                format!("pub use {krate}::{};", item.name)
+            });
             push_code(text, &code);
             let _ = write!(
                 text,

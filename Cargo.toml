@@ -1,6 +1,6 @@
 [package]
 name = "mhfe-core"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["Sergei Semenov"]
@@ -36,11 +36,13 @@ zeroize = "1.9"
 # Pages for secrets and for the work area of Argon2id, the isolation of the process, the secret
 # writer, the clearing of stacks after secret work, the comparison of bytes derived from a secret and
 # the NFKD of a password or passphrase written straight into a `Secret` (`nfkd`): `protect` passes
-# its `Secret`, `SecretError`, `Isolation` and `write_secret` on. Exact, not a caret: the safety of
-# every secret rests on it, so a new version of it reaches the programs that use this crate only
-# with a release of this crate tested with it. From the signed tag that reed-solomon-core names too,
-# so that both share one copy. Until both versions are on crates.io, this crate cannot be published
-# there; then `git` and `tag` go here and below.
+# its `Secret`, `SecretError`, `Isolation` and `write_secret` on, and the crate's root the whole of
+# it. Exact, not a caret: the safety of every secret rests on it, so a new version of it reaches the
+# programs that use this crate only with a release of this crate tested with it. From the signed tag
+# that reed-solomon-core names too, so that both share one copy. The version is exact, the bytes are
+# not: a program without a `Cargo.lock` entry takes the commit the tag names that day, and only a
+# lockfile, as this repository's three, holds the commit. Until both versions are on crates.io, this
+# crate cannot be published there; then `git` and `tag` go here and below.
 secret-protection-core = { version = "=0.5.0", git = "https://github.com/hobby-eng/secret-protection-core", tag = "v0.5.0", features = [
   "nfkd",
 ] }
@@ -64,6 +66,11 @@ serde_json = "1"
 # Windows the working set and the access lists of the process and its threads.
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2.192"
+# The test of a password whose closing the system refuses (`fault-injection`), a feature that no
+# build of the library alone has.
+secret-protection-core = { version = "=0.5.0", git = "https://github.com/hobby-eng/secret-protection-core", tag = "v0.5.0", features = [
+  "fault-injection",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.101", features = [

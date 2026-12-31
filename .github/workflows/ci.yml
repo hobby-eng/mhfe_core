@@ -229,7 +229,7 @@ jobs:
           cargo "+$msrv" test --locked
 
   # The package holds exactly the tracked files of the manifest's include list, and Cargo
-  # accepts it for publication.
+  # accepts it for publication, which it cannot while a dependency comes from git.
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -249,4 +249,9 @@ jobs:
             } | LC_ALL=C sort
           )
       - name: Check the package for publication
-        run: cargo publish --locked --dry-run
+        run: |
+          if grep '^source = "git+' Cargo.lock; then
+            echo "::notice::Not checked for crates.io: the dependencies above come from git"
+          else
+            cargo publish --locked --dry-run
+          fi

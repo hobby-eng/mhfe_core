@@ -43,6 +43,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # cargo-audit skips a crate that comes from git, so these two would never be looked up. In this
+      # checkout alone they are named as crates.io's, by whose names RustSec lists them. Goes once
+      # Cargo.toml takes both from crates.io.
+      - name: Name the crates from GitHub as those of crates.io
+        run: |
+          locks=(Cargo.lock fuzz/Cargo.lock wasm/Cargo.lock)
+          sed -i -E 's#^source = "git\+https://github\.com/hobby-eng/(secret-protection-core|reed-solomon-core)\?.*"$#source = "registry+https://github.com/rust-lang/crates.io-index"#' "${locks[@]}"
+          if grep -n '^source = "git+' "${locks[@]}"; then
+            echo "::error::RustSec does not look up the crates above"
+            exit 1
+          fi
       - name: Audit Cargo.lock against RustSec
         uses: actions-rust-lang/audit@72c09e02f132669d52284a3323acdb503cfc1a24 # v1.2.7
         with:

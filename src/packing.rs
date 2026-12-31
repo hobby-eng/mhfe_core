@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use crate::Error;
-use crate::protect::Secret;
+use crate::protect::{self, Secret};
 
 pub(crate) const STATE_BYTES: usize = 32;
 /// The words of a phrase that fills the whole state: a suite 3 container, and the longest
@@ -31,9 +31,10 @@ pub(crate) const fn entropy_of_words(words: usize) -> usize {
     words / 3 * 4
 }
 
-/// Packs the entropy `E` of a phrase into `X`, which is the phrase in all but form.
-pub(crate) fn pack(entropy: &[u8]) -> Secret {
-    let mut state = Secret::zeroed(STATE_BYTES);
+/// Packs the entropy `E` of a phrase into `X`, which is the phrase in all but form. Errors:
+/// [`Error::OutOfMemory`].
+pub(crate) fn pack(entropy: &[u8]) -> Result<Secret, Error> {
+    let mut state = protect::zeroed(STATE_BYTES)?;
     let (source, verifier) = state.as_mut_bytes().split_at_mut(entropy.len());
     source.copy_from_slice(entropy);
     if !verifier.is_empty() {
@@ -41,7 +42,7 @@ pub(crate) fn pack(entropy: &[u8]) -> Secret {
         verifier.copy_from_slice(&digest[..verifier.len()]);
         digest.as_mut_slice().zeroize();
     }
-    state
+    Ok(state)
 }
 
 /// Reads `X` as the entropy of a phrase of `words` words: its first `ENT / 8` bytes, read in place,
@@ -96,7 +97,7 @@ mod tests {
     #[test]
     fn short_phrases_get_a_sha256_verifier() {
         let zero = [0u8; 16];
-        let state = pack(&zero);
+        let state = pack(&zero).unwrap();
         let digest = Sha256::digest(zero);
         assert_eq!(state.as_bytes()[..16], zero);
         assert_eq!(state.as_bytes()[16..], digest[..16]);
@@ -109,7 +110,7 @@ mod tests {
     fn the_verifier_keeps_digest_order_and_begins_with_the_checksum() {
         let case = &fixture(SUITE_3_VALIDATION)["verifier_serialization"];
         let source = hex(text(case, "entropy_hex"));
-        let state = pack(&source);
+        let state = pack(&source).unwrap();
         assert_eq!(state.as_bytes(), hex(text(case, "state_hex")));
         assert_eq!(state.as_bytes()[28..], hex(text(case, "sha256_hex"))[..4]);
         assert_eq!(state.as_bytes()[28..], hex(text(case, "verifier_hex")));
@@ -130,7 +131,7 @@ mod tests {
             assert_eq!(detected_lengths(&state), expected, "{}", text(case, "id"));
             if let Some(source) = case.get("entropy_hex") {
                 let source = hex(source.as_str().unwrap());
-                assert_eq!(pack(&source).as_bytes(), state);
+                assert_eq!(pack(&source).unwrap().as_bytes(), state);
                 if source.len() < STATE_BYTES {
                     assert_verifier_starts_with_the_checksum(&source, &state);
                 }
@@ -142,7 +143,7 @@ mod tests {
     /// but the start of the same buffer.
     #[test]
     fn the_state_is_packed_into_a_secret_and_read_in_place() {
-        let state = pack(&entropy(20));
+        let state = pack(&entropy(20)).unwrap();
         // Locking depends on the lock limit, which tests/secret_memory.rs checks.
         let reading = unpack(state.as_bytes(), 15).unwrap();
         assert_eq!(
@@ -156,7 +157,7 @@ mod tests {
     #[test]
     fn a_24_word_phrase_fills_the_state_alone() {
         let source = entropy(32);
-        let state = pack(&source);
+        let state = pack(&source).unwrap();
         assert_eq!(state.as_bytes(), source);
         assert_eq!(unpack(state.as_bytes(), 24).unwrap(), source);
         assert!(detected_lengths(state.as_bytes()).is_empty());
@@ -164,7 +165,7 @@ mod tests {
 
     #[test]
     fn any_changed_verifier_bit_is_rejected() {
-        let state = pack(&entropy(28));
+        let state = pack(&entropy(28)).unwrap();
         for byte in 28..32 {
             for bit in 0..8 {
                 let mut corrupted = state.as_bytes().to_vec();

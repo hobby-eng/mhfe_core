@@ -25,7 +25,7 @@ use zeroize::Zeroize;
 
 use crate::engine::{Argon2Engine, KEY_BYTES, SALT_BYTES};
 use crate::packing::{STATE_BYTES, entropy_of_words};
-use crate::protect::Secret;
+use crate::protect::{self, Secret};
 use crate::suite::{ROUNDS, SUITE_3_DS_MASK, SUITE_3_DS_SALT, SUITE_4_DS_MASK, SUITE_4_DS_SALT};
 use crate::{Error, Password, Suite, WorkFactor, stack};
 
@@ -97,7 +97,7 @@ impl Permutation<'_> {
         x: &[u8],
         on_round: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Rounds {
-        let mut space = Workspace::new(self.geometry, x);
+        let mut space = Workspace::new(self.geometry, x)?;
         for round in 0..ROUNDS {
             if on_round(round + 1).is_break() {
                 return Ok(ControlFlow::Break(()));
@@ -114,7 +114,7 @@ impl Permutation<'_> {
         y: &[u8],
         on_round: &mut dyn FnMut(u32) -> ControlFlow<()>,
     ) -> Rounds {
-        let mut space = Workspace::new(self.geometry, y);
+        let mut space = Workspace::new(self.geometry, y)?;
         for (step, round) in (1..).zip((0..ROUNDS).rev()) {
             if on_round(step).is_break() {
                 return Ok(ControlFlow::Break(()));
@@ -190,14 +190,14 @@ struct Parts<'a> {
 }
 
 impl Workspace {
-    /// A workspace whose halves are `L_0 || R_0 = state`.
-    fn new(geometry: Geometry, state: &[u8]) -> Self {
+    /// A workspace whose halves are `L_0 || R_0 = state`. Errors: [`Error::OutOfMemory`].
+    fn new(geometry: Geometry, state: &[u8]) -> Result<Self, Error> {
         let halves = 2 * geometry.half_bytes;
-        let mut secret = Secret::zeroed(
+        let mut secret = protect::zeroed(
             halves + geometry.message_bytes() + SALT_BYTES + KEY_BYTES + geometry.half_bytes,
-        );
+        )?;
         secret.as_mut_bytes()[..halves].copy_from_slice(state);
-        Self { secret, geometry }
+        Ok(Self { secret, geometry })
     }
 
     #[expect(
@@ -318,7 +318,7 @@ mod tests {
         let mut engine = HashEngine;
         let mut permutation = permutation(&mut engine, &password);
         let x = [7u8; STATE_BYTES];
-        let mut space = Workspace::new(permutation.geometry, &x);
+        let mut space = Workspace::new(permutation.geometry, &x).unwrap();
         // Locking depends on the lock limit, which tests/secret_memory.rs checks.
         permutation.round(&mut space, 0, Side::Left).unwrap();
         let state = space.into_state();
@@ -536,7 +536,7 @@ mod tests {
         ]
         .concat();
         let geometry = permutation.geometry;
-        let mut space = Workspace::new(geometry, &before);
+        let mut space = Workspace::new(geometry, &before).unwrap();
         permutation.round(&mut space, index, masked).unwrap();
         let parts = space.parts();
         let recorded = |field| hex(text(round, field));

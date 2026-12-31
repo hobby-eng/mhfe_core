@@ -356,6 +356,20 @@ mod tests {
         assert!(password.is_closed());
     }
 
+    /// A closing that the system refuses leaves the password readable and is told; the next read
+    /// closes it again.
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_closing_is_told_and_made_up_for() {
+        use secret_protection_core::fault_injection::refuse_access_changes;
+
+        let password = Password::new("public test password").unwrap();
+        password.read(|_| refuse_access_changes(1));
+        assert!(!password.is_closed());
+        assert_eq!(password.read(<[u8]>::to_vec), b"public test password");
+        assert!(password.is_closed());
+    }
+
     #[test]
     fn debug_output_hides_the_password() {
         let password = Password::new("public test password").unwrap();

@@ -1,6 +1,6 @@
 # mhfe-core API
 
-Every public item of mhfe-core, with its documentation and its declaration as the source writes it: the fields, variants and trait items it shows, the items of its inherent `impl` blocks and the traits it implements. `cargo xtask public-api --write` writes this file from the sources, and `cargo xtask check` refuses it when it differs from them, so it is never edited by hand. Links in the documentation are rustdoc's; [docs.rs](https://docs.rs/mhfe-core) shows them followed.
+Every public item of mhfe-core, with its documentation and its declaration as the source writes it: the fields, variants and trait items it shows, the items of its inherent `impl` blocks and the traits it implements. `cargo xtask public-api --write` writes this file from the sources, and `cargo xtask check` refuses it when it differs from them, so it is never edited by hand. Links in the documentation are rustdoc's; [docs.rs](https://docs.rs/mhfe-core) shows them followed, for the versions on crates.io.
 
 ## Module `mhfe_core`
 
@@ -48,12 +48,14 @@ The construction is experimental and has not been independently reviewed.
 A host isolates itself while it has one thread, before it reads a secret or makes a native
 engine, whose threads inherit the isolation; on Linux it lets every `Secret` try the kernel's
 secret memory. It does the creation duties the crate leaves to it: it reads the password twice,
-warns about other lengths, checks free memory where the example marks it, and shows the suite:
+warns about other lengths, checks free memory, and shows the suite:
 
 ```rust
 use std::ops::ControlFlow;
 use mhfe_core::{protect, Mhfe, Password, Phrase, Suite, WorkFactor};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Read before the isolation, which may refuse the files that tell it.
+    let free = mhfe_core::secret_protection_core::available_memory();
     let isolation = protect::Isolation::enter(); // before any secret is read
     eprintln!("{isolation:?}");
     // The program's own decision on what it requires; this one stops when other programs could
@@ -69,14 +71,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("the two entries differ".into()); // creation step 1
     }
     let password = Password::new(first.as_str().ok_or("not UTF-8")?)?;
-    let others = phrase.other_detected_lengths(); // creation step 2
+    let others = phrase.other_detected_lengths()?; // creation step 2
     if !others.is_empty() {
         eprintln!("Recovery will also match {others:?} words: note that the phrase has {} \
                    words and keep the note apart from the container.", phrase.words());
     }
     let suite = Suite::TwentyFourWords;
-    // The host checks free memory before this ("Resources"): the core only reserves.
-    let mut cipher = Mhfe::new(WorkFactor::default())?;
+    // The core only reserves: with less memory free, the system could end the program in the
+    // middle of a round (the specification's "Resources").
+    let work = WorkFactor::default();
+    if free.is_some_and(|bytes| bytes < u64::from(work.memory_kib()) * 1024) {
+        return Err("too little free memory".into());
+    }
+    let mut cipher = Mhfe::new(work)?;
     let ControlFlow::Continue(container) = cipher.encrypt(&phrase, &password, suite,
         &mut |_, _| ControlFlow::Continue(()), &mut |_| ControlFlow::Continue(()))?
     else {
@@ -166,10 +173,13 @@ that a person can write the container down, marked as not yet verified, during t
 `Break` from either stops there and comes back as the result, which is otherwise
 `Continue` with the container, after the check passed. After `Break` the container shown to
 `on_unchecked` stays unchecked: a host gives it out, and its repair card, only after
-`Continue`.
+`Continue`. The same holds after an error, which can come once the container was shown:
+[`Error::CreationCheckFailed`] says that it did not pass the check, any other that the check
+did not end.
 
 Errors: [`Error::SameLengthNeedsShortPhrase`] before any Argon2id work, those of the engine,
-[`Error::FixedPoint`], [`Error::CreationCheckFailed`].
+[`Error::FixedPoint`], [`Error::CreationCheckFailed`], and [`Error::OutOfMemory`] where the
+system gives no pages for a secret.
 
 #### `Mhfe::decrypt`
 
@@ -194,7 +204,8 @@ result.
 
 Errors, before any Argon2id work: [`Error::SuiteNotAdmitted`], then those of
 [`Recovery::readings`] for `stated_words`, [`Error::InvalidWordCount`] and
-[`Error::LengthNotAdmitted`]; then those of the engine.
+[`Error::LengthNotAdmitted`]; then those of the engine, and [`Error::OutOfMemory`] where the
+system gives no pages for a secret.
 
 ### Trait `Argon2Engine`
 
@@ -370,8 +381,9 @@ pub enum Error {
     /// The new container did not decrypt to the original: nothing was released.
     CreationCheckFailed,
     /// Not enough memory: the work area of Argon2id could not be reserved or is smaller than a
-    /// call asks, or the system gave none for the NFKD of a password or passphrase or for the page
-    /// that holds the password.
+    /// call asks, or the system gave no pages for a secret of the operation, such as the password,
+    /// a phrase or the state of the rounds, or, in secret-protection-core's strict work, none
+    /// protected as that work requires.
     OutOfMemory,
     /// A BIP39 passphrase whose NFKD is longer than any buffer of this system can be.
     PassphraseTooLong {
@@ -465,7 +477,7 @@ password (see there).
 
 An English BIP39 phrase of 12 to 24 words with a valid checksum: every phrase that goes into or
 comes out of an operation. Its canonical text, every word written out in lower case and one
-space apart, lives in a [`Secret`].
+space apart, lives in the pages of a [`Secret`].
 
 ```rust
 pub struct Phrase {
@@ -485,7 +497,7 @@ pub fn read(text: &str) -> Result<Self, Error>
 Reads `text` as a person writes a phrase down: any whitespace between words, any letter case
 and words cut to four letters or more, each token as [`Phrase::read_word`] reads it. Errors,
 in this order: [`Error::InvalidWordCount`], [`Error::UnknownWord`] with the first token that
-is no word, [`Error::InvalidChecksum`].
+is no word, [`Error::OutOfMemory`], [`Error::InvalidChecksum`].
 
 #### `Phrase::read_word`
 
@@ -506,7 +518,7 @@ pub fn from_entropy(entropy: &[u8]) -> Result<Self, Error>
 ```
 
 The phrase of `entropy`, 16 to 32 bytes in steps of 4. Errors:
-[`Error::InvalidEntropyLength`].
+[`Error::InvalidEntropyLength`], [`Error::OutOfMemory`].
 
 #### `Phrase::as_str`
 
@@ -530,13 +542,13 @@ The number of words.
 
 ```rust
 // impl Phrase
-pub fn other_detected_lengths(&self) -> Vec<usize>
+pub fn other_detected_lengths(&self) -> Result<Vec<usize>, Error>
 ```
 
 Creation step 2: the other 12- to 21-word lengths whose verifier this phrase's suite 3 state
 passes, ascending, which a recovery without a stated length would also give. Empty for
 almost every phrase, which meets it with probability about 2^-32; otherwise the owner
-should record the word count.
+should record the word count. Errors: [`Error::OutOfMemory`].
 
 ### Struct `Reading`
 
@@ -628,7 +640,20 @@ stated length that matches gives its reading alone; a short one that does not is
 when others match, and 24 stated words add the 24-word reading after the short ones.
 Errors: [`Error::InvalidWordCount`] and [`Error::LengthNotAdmitted`] for `stated_words`
 against the container, [`Error::VerifierMismatch`] for a short length stated when nothing
-matches: no reading.
+matches: no reading; [`Error::OutOfMemory`].
+
+### Re-export `secret_protection_core`
+
+The protection crate itself, in exactly the version this crate uses, so that a program needs no
+dependency of its own on it, which would have to name the same source: the options of the
+isolation, strict work, a worker process, hidden terminal input, free memory and the rest.
+A new version of it that breaks code comes only with a version of this crate that may.
+
+```rust
+pub use secret_protection_core;
+```
+
+secret-protection-core defines it; its own documentation describes it.
 
 ### Enum `Suite`
 
@@ -844,8 +869,9 @@ secrets of this crate (the crate's documentation names the others), which a host
 own secrets too, such as a typed line or a row of output, and [`SecretError`], its refusal;
 [`Isolation`], what the process does against a secret leaving it; and, in a native build,
 `write_secret`, the output of a secret. What each does on each system, and the rest of that
-crate, such as the options of isolation, a worker process and hidden terminal input, is in its
-own documentation; a host that needs the rest takes it from exactly the source this crate names.
+crate, such as the options of isolation, strict work, a worker process and hidden terminal
+input, is in its own documentation; a host takes the rest from
+[`crate::secret_protection_core`], the one copy that this crate uses.
 
 ### Re-export `write_secret`
 
@@ -940,7 +966,7 @@ pub fn new(container: &Phrase, words: usize) -> Result<Self, Error>
 ```
 
 The `words` repair words of `container`, a container of 12 to 24 words. Errors:
-[`Error::CardWordCount`] unless `words` is one of [`Card::SIZES`].
+[`Error::CardWordCount`] unless `words` is one of [`Card::SIZES`], [`Error::OutOfMemory`].
 
 #### `Card::as_str`
 
@@ -979,6 +1005,7 @@ be read, is unreadable at its place. A word left out without a mark moves the wo
 it to other places, which the code does not guarantee to repair.
 
 Errors, in this order: [`Error::ContainerWordCount`], [`Error::CardWordCount`],
+[`Error::OutOfMemory`],
 [`Error::NotPossible`] when no repair within 2e + s <= k gives a container that passes its
 BIP39 checksum. Beyond that bound, or with the card of another container phrase, a repair
 can also give another container that passes the checksum: a repair does not show that the
@@ -1074,6 +1101,9 @@ pub enum Error {
     },
     /// No repair within the code's bound gives a container that passes its BIP39 checksum.
     NotPossible,
+    /// The system gave no pages for the words, or, in strict work, none protected as that work
+    /// requires.
+    OutOfMemory,
 }
 ```
 
@@ -1129,7 +1159,7 @@ the clipboard. Errors: [`Error::PassphraseTooLong`] when the NFKD is longer than
 of this system can be (`isize::MAX` bytes, 2 GiB in WebAssembly), counted before anything is
 written; [`Error::OutOfMemory`] where the system gives no memory for the `Secret` of its
 length or, when combining marks need reordering, for a second one as long, both asked for
-before anything is written.
+before anything is written, or for that of the seed.
 
 A passphrase with a code point that an earlier Unicode left unassigned, and that BIP39
 software then kept unchanged, may normalize otherwise under Unicode 18.0.0 (U+209D now

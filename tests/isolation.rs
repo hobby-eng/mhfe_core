@@ -218,11 +218,15 @@ fn cannot_be_read_from_outside(pid: u32) {
                 .map(|error| error.kind()),
             Some(std::io::ErrorKind::PermissionDenied)
         );
+    } else {
+        eprintln!(
+            "In a user namespace of its own: reading the memory from outside is not checked."
+        );
     }
     #[cfg(windows)]
     windows::cannot_be_opened(pid);
     #[cfg(not(any(target_os = "linux", windows)))]
-    let _ = pid;
+    eprintln!("Reading the memory of process {pid} from outside is not checked on this system.");
 }
 
 #[cfg(target_os = "linux")]

@@ -21,8 +21,8 @@ WebAssembly it is an ordinary heap buffer. It keeps a fixed size and is overwrit
 dropped, on Unix and Windows once anything was written to it: pages never written still hold the
 zeros the system gave and are given back untouched. This covers the encoded password until it moves,
 the text of every phrase, the entropy and the cipher's state, each round's halves, message, salt,
-Argon2id key and mask, a BIP39 passphrase in NFKD, the BIP39 seed and the word indexes of a password
-check.
+Argon2id key and mask, a BIP39 passphrase in NFKD and the BIP39 seed. A password check keeps no word
+indexes: it looks each up where it needs it, and the clearing of the stack covers what is left.
 
 The encoded password then moves into a `ClosedSecret` of secret-protection-core, a page of its own
 that the system closes to every access between uses: on Unix, and on Windows where the page could
@@ -33,7 +33,8 @@ further questions, or one of several it holds, stays closed while it is not read
 different passwords may overlap. `Password::is_closed` says whether the system closed it: not on
 Windows where the page is locked, nor where the system refused. No read of the same password may
 be made inside its own read: the lock it would take may deadlock or panic. Where the system has no
-memory for that page, `Password::new` returns `Error::OutOfMemory`.
+memory for that page, `Password::new` returns `Error::OutOfMemory`, as every other operation does
+that finds no memory for a secret: the program goes on and can wipe what it holds.
 
 A password or passphrase is normalized (NFKD) directly into its `Secret`. On Unix and Windows no
 copy of it reaches ordinary memory: `tests/secret_memory.rs`, a native test that CI runs on Linux,
@@ -170,9 +171,8 @@ What this crate adds to it:
   Landlock layer. The options stay off: refusing file locks and `sendmsg`, signals only to the
   process itself, locking all memory, refusing new executable code, loading only DLLs that Microsoft
   signed, putting the filter on threads that already run, leaving the controlling terminal and a
-  limit on the process's memory. A program that needs one takes secret-protection-core itself,
-  exactly the source this crate names, and calls `Isolation::enter_with` with its
-  `Options`.
+  limit on the process's memory. A program that needs one calls `Isolation::enter_with` with the
+  `Options` of `mhfe_core::secret_protection_core`.
 - In WebAssembly a `Secret` is an ordinary heap buffer, wiped when it is dropped, and the clearing
   after a call reaches only the main stack in linear memory, down to 20 KiB above its lowest
   address. What the engine that runs the module keeps on its own stack and in registers, what lies
@@ -187,11 +187,20 @@ function that hands memory to Argon2, which explains in a comment why it is safe
 operating system are secret-protection-core's, each with its own such comment.
 
 If the system refuses Argon2's memory, or a call asks for more than was reserved, the library
-reports `Error::OutOfMemory`, as it does where the system gives no memory for the NFKD of a password
-or passphrase or for the page that holds a password. Any other Argon2 failure is
+reports `Error::OutOfMemory`, as it does where the system gives no memory for the pages of a secret.
+The ordinary heap, a full one of which ends the program as in any Rust program, still gives small
+pieces that hold no secret bytes: among them the lists the library returns, such as the readings of a
+recovery, what starts the four threads of the engine, a list in each Argon2id call, so in every
+round, and on Apple systems the lock of a password. Any other Argon2 failure is
 `Error::Argon2Failed`, with an error number from the list of the reference Argon2 code.
 
 ## Release workflow
+
+While secret-protection-core and reed-solomon-core come from GitHub and not from crates.io, Cargo
+makes no package of this crate. A release then holds an attested archive of the tag's source instead,
+which the package job does not build: the fast checks built and tested the same commit. The archive
+builds the library, but its tests need the specification's submodule, which only a clone has. A
+program takes the crate by its tag.
 
 A version tag runs the fast checks and the fuzz targets, then three jobs with the rights each needs
 and no more. The package job builds and checks the package with read access only; its check runs
@@ -200,4 +209,4 @@ attestation job holds `id-token: write` and `attestations: write`, with which it
 another file of this repository, and runs no code of the repository. The draft job holds
 `contents: write`, with which it could also push to a branch or move a tag or a release, and runs
 only `gh` on the files the package job made. No narrower token scope exists for either; the
-maintainer checks the tag's signature, the package and its attestation before publishing.
+maintainer checks the tag's signature, the package or archive and its attestation before publishing.

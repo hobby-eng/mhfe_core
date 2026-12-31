@@ -3,10 +3,11 @@
 use std::fmt;
 
 use bip39::{Language, Mnemonic};
+use secret_protection_core::{SecretError, SecretText};
 use zeroize::Zeroize;
 
 use crate::packing::{self, SHORT_WORD_COUNTS, STATE_WORDS};
-use crate::protect::Secret;
+use crate::protect::{self, Secret};
 use crate::{Error, stack};
 
 /// The word counts of a BIP39 phrase.
@@ -25,9 +26,9 @@ const PREFIX_LETTERS: usize = 4;
 
 /// An English BIP39 phrase of 12 to 24 words with a valid checksum: every phrase that goes into or
 /// comes out of an operation. Its canonical text, every word written out in lower case and one
-/// space apart, lives in a [`Secret`].
+/// space apart, lives in the pages of a [`Secret`].
 pub struct Phrase {
-    text: Secret,
+    text: SecretText,
     words: usize,
 }
 
@@ -35,7 +36,7 @@ impl Phrase {
     /// Reads `text` as a person writes a phrase down: any whitespace between words, any letter case
     /// and words cut to four letters or more, each token as [`Phrase::read_word`] reads it. Errors,
     /// in this order: [`Error::InvalidWordCount`], [`Error::UnknownWord`] with the first token that
-    /// is no word, [`Error::InvalidChecksum`].
+    /// is no word, [`Error::OutOfMemory`], [`Error::InvalidChecksum`].
     pub fn read(text: &str) -> Result<Self, Error> {
         stack::cleared(|| Self::read_text(text))
     }
@@ -48,20 +49,14 @@ impl Phrase {
     }
 
     /// The phrase of `entropy`, 16 to 32 bytes in steps of 4. Errors:
-    /// [`Error::InvalidEntropyLength`].
+    /// [`Error::InvalidEntropyLength`], [`Error::OutOfMemory`].
     pub fn from_entropy(entropy: &[u8]) -> Result<Self, Error> {
         stack::cleared(|| Self::encode(entropy))
     }
 
     /// The canonical text: lower-case words, one space apart.
-    #[expect(
-        clippy::expect_used,
-        reason = "the text holds words of the English list, which are ASCII"
-    )]
     pub fn as_str(&self) -> &str {
-        self.text
-            .as_str()
-            .expect("a phrase's text holds English BIP39 words")
+        &self.text
     }
 
     /// The number of words.
@@ -72,24 +67,25 @@ impl Phrase {
     /// Creation step 2: the other 12- to 21-word lengths whose verifier this phrase's suite 3 state
     /// passes, ascending, which a recovery without a stated length would also give. Empty for
     /// almost every phrase, which meets it with probability about 2^-32; otherwise the owner
-    /// should record the word count.
-    pub fn other_detected_lengths(&self) -> Vec<usize> {
+    /// should record the word count. Errors: [`Error::OutOfMemory`].
+    pub fn other_detected_lengths(&self) -> Result<Vec<usize>, Error> {
         stack::cleared(|| {
-            let state = packing::pack(self.entropy().as_bytes());
-            packing::detected_lengths(state.as_bytes())
+            let state = packing::pack(self.entropy()?.as_bytes())?;
+            Ok(packing::detected_lengths(state.as_bytes())
                 .into_iter()
                 .filter(|&words| words != self.words)
-                .collect()
+                .collect())
         })
     }
 
-    /// The entropy `E`, read from the array bip39 fills on the stack, which is wiped here.
-    pub(crate) fn entropy(&self) -> Secret {
+    /// The entropy `E`, read from the array bip39 fills on the stack, which is wiped here. Errors:
+    /// [`Error::OutOfMemory`].
+    pub(crate) fn entropy(&self) -> Result<Secret, Error> {
+        let mut entropy = protect::zeroed(packing::entropy_of_words(self.words))?;
         let (mut array, bytes) = self.mnemonic().to_entropy_array();
-        let mut entropy = Secret::zeroed(bytes);
         entropy.as_mut_bytes().copy_from_slice(&array[..bytes]);
         array.zeroize();
-        entropy
+        Ok(entropy)
     }
 
     /// The phrase as bip39 holds it, its word numbers, which bip39 wipes when it is dropped.
@@ -109,7 +105,7 @@ impl Phrase {
                 bytes: entropy.len(),
             }
         })?;
-        Ok(Self::of_words(mnemonic.word_count(), mnemonic.words()))
+        Self::of_words(mnemonic.word_count(), mnemonic.words())
     }
 
     /// [`Phrase::read`] without its stack clear, for a public function that clears it.
@@ -126,22 +122,23 @@ impl Phrase {
                 position: index + 1,
             });
         }
-        // The count and the words are right, so the checksum is the only refusal left.
-        Self::of_words(words, text.split_whitespace().filter_map(word_of)).checked()
+        // The count and the words are right: only memory and the checksum can refuse it now.
+        Self::of_words(words, text.split_whitespace().filter_map(word_of))?.checked()
     }
 
-    /// The phrase of `numbers`, word numbers of the English list. Errors:
+    /// The phrase of `numbers`, word numbers of the English list. Errors: [`Error::OutOfMemory`],
     /// [`Error::InvalidChecksum`].
     pub(crate) fn of_numbers(numbers: &[u16]) -> Result<Self, Error> {
-        Self::of_words(numbers.len(), numbers.iter().map(|&number| word(number))).checked()
+        Self::of_words(numbers.len(), numbers.iter().map(|&number| word(number)))?.checked()
     }
 
     /// The phrase of `words` words of the list, one space apart, written into a secret of its own.
-    fn of_words(words: usize, list: impl Iterator<Item = &'static str>) -> Self {
-        Self {
-            text: text_of(words, list),
+    /// Errors: [`Error::OutOfMemory`].
+    fn of_words(words: usize, list: impl Iterator<Item = &'static str>) -> Result<Self, Error> {
+        Ok(Self {
+            text: text_of(words, list)?,
             words,
-        }
+        })
     }
 
     /// The phrase, if its words carry their BIP39 checksum. Errors: [`Error::InvalidChecksum`].
@@ -158,21 +155,24 @@ impl fmt::Debug for Phrase {
     }
 }
 
-/// `words` words of the English list, one space apart, written into a secret of their own.
-pub(crate) fn text_of(words: usize, list: impl Iterator<Item = &'static str>) -> Secret {
-    let mut text = Secret::zeroed(words * (LONGEST_WORD + 1));
-    let mut end = 0;
-    for word in list {
-        let bytes = text.as_mut_bytes();
-        if end > 0 {
-            bytes[end] = b' ';
-            end += 1;
+/// `words` words of the English list, one space apart, written into a secret of their own. Errors:
+/// [`Error::OutOfMemory`].
+pub(crate) fn text_of(
+    words: usize,
+    list: impl Iterator<Item = &'static str>,
+) -> Result<SecretText, Error> {
+    let write = || {
+        let mut text = SecretText::try_with_capacity(words * (LONGEST_WORD + 1))?;
+        for word in list {
+            if !text.is_empty() {
+                text.push_str(" ")?;
+            }
+            text.push_str(word)?;
         }
-        bytes[end..end + word.len()].copy_from_slice(word.as_bytes());
-        end += word.len();
-    }
-    text.truncate(end);
-    text
+        Ok(text)
+    };
+    // The words fit the room, so a refusal is the system's.
+    write().map_err(|_: SecretError| Error::OutOfMemory)
 }
 
 /// The word of the English list with `number`, below 2,048.
@@ -255,7 +255,7 @@ mod tests {
                 let mnemonic = Mnemonic::from_entropy(&entropy).unwrap();
                 assert_eq!(phrase.as_str(), mnemonic.to_string());
                 assert_eq!(phrase.words(), words);
-                assert_eq!(phrase.entropy().as_bytes(), entropy);
+                assert_eq!(phrase.entropy().unwrap().as_bytes(), entropy);
                 assert_eq!(
                     Phrase::read(phrase.as_str()).unwrap().as_str(),
                     phrase.as_str()
@@ -378,10 +378,11 @@ mod tests {
             Phrase::read(ZERO_12)
                 .unwrap()
                 .other_detected_lengths()
+                .unwrap()
                 .is_empty()
         );
         let legal_24 = Phrase::from_entropy(&[0x7f; 32]).unwrap();
-        assert!(legal_24.other_detected_lengths().is_empty());
+        assert!(legal_24.other_detected_lengths().unwrap().is_empty());
         let cases = fixture(SUITE_3_VALIDATION);
         let ambiguous = cases["length_detection"]
             .as_array()
@@ -394,10 +395,11 @@ mod tests {
             let lengths = &case["matching_short_lengths"];
             let short = lengths[0].as_u64().unwrap() as usize;
             let long = lengths[1].as_u64().unwrap() as usize;
-            let original = Phrase::from_entropy(&state[..packing::entropy_of_words(short)]);
-            assert_eq!(original.unwrap().other_detected_lengths(), [long]);
+            let original =
+                Phrase::from_entropy(&state[..packing::entropy_of_words(short)]).unwrap();
+            assert_eq!(original.other_detected_lengths(), Ok(vec![long]));
             let whole = Phrase::from_entropy(&state).unwrap();
-            assert_eq!(whole.other_detected_lengths(), [short, long]);
+            assert_eq!(whole.other_detected_lengths(), Ok(vec![short, long]));
             checked += 1;
         }
         assert_eq!(checked, 3);

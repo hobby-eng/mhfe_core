@@ -30,11 +30,11 @@ mod code;
 
 use std::fmt;
 
-use secret_protection_core::SecretVec;
+use secret_protection_core::{SecretText, SecretVec};
 use zeroize::Zeroize;
 
 use crate::phrase::{self, WORD_COUNTS};
-use crate::protect::Secret;
+use crate::protect::{self, Secret};
 use crate::{Phrase, stack};
 
 /// Stands, in what a [`Repaired`] records as read, for a token that is no word: no word number
@@ -46,7 +46,7 @@ const RECORD_BYTES: usize = 4;
 
 /// The repair words of a container, written out as a person copies them onto a card.
 pub struct Card {
-    text: Secret,
+    text: SecretText,
 }
 
 impl Card {
@@ -55,22 +55,22 @@ impl Card {
     pub const SIZES: [usize; 4] = [2, 4, 6, 8];
 
     /// The `words` repair words of `container`, a container of 12 to 24 words. Errors:
-    /// [`Error::CardWordCount`] unless `words` is one of [`Card::SIZES`].
+    /// [`Error::CardWordCount`] unless `words` is one of [`Card::SIZES`], [`Error::OutOfMemory`].
     pub fn new(container: &Phrase, words: usize) -> Result<Self, Error> {
         stack::cleared(|| {
             if !Self::SIZES.contains(&words) {
                 return Err(Error::CardWordCount { words });
             }
-            let mut data = zeros(container.words());
+            let mut data = zeros(container.words())?;
             for (symbol, number) in data.iter_mut().zip(container.mnemonic().word_indices()) {
                 // A word number, below 2,048.
                 *symbol = number as u16;
             }
-            let mut parity = zeros(words);
+            let mut parity = zeros(words)?;
             code::parity(&data, &mut parity);
             let list = parity.iter().map(|&number| phrase::word(number));
             Ok(Self {
-                text: phrase::text_of(words, list),
+                text: phrase::text_of(words, list).map_err(|_| Error::OutOfMemory)?,
             })
         })
     }
@@ -78,14 +78,8 @@ impl Card {
     /// The repair words in their order, lower case, one space apart. The card should also carry
     /// the profile's name and number its words, such as `1/4` to `4/4`, which a host leaves out
     /// again before [`Repaired::of`].
-    #[expect(
-        clippy::expect_used,
-        reason = "the text holds words of the English list, which are ASCII"
-    )]
     pub fn as_str(&self) -> &str {
-        self.text
-            .as_str()
-            .expect("a card's text holds English BIP39 words")
+        &self.text
     }
 }
 
@@ -111,6 +105,7 @@ impl Repaired {
     /// it to other places, which the code does not guarantee to repair.
     ///
     /// Errors, in this order: [`Error::ContainerWordCount`], [`Error::CardWordCount`],
+    /// [`Error::OutOfMemory`],
     /// [`Error::NotPossible`] when no repair within 2e + s <= k gives a container that passes its
     /// BIP39 checksum. Beyond that bound, or with the card of another container phrase, a repair
     /// can also give another container that passes the checksum: a repair does not show that the
@@ -127,8 +122,8 @@ impl Repaired {
             }
             let tokens = written.split_whitespace().chain(card.split_whitespace());
             let symbols = words + card_words;
-            let mut received = zeros(symbols);
-            let mut unreadable = zeros(symbols);
+            let mut received = zeros(symbols)?;
+            let mut unreadable = zeros(symbols)?;
             let mut erased = 0;
             for (position, token) in tokens.enumerate() {
                 match phrase::number_of(token) {
@@ -140,15 +135,19 @@ impl Repaired {
                 }
             }
             let unreadable = &unreadable[..erased];
-            let mut corrected = zeros(symbols);
-            if !code::repair(&received, unreadable, card_words, &mut corrected) {
+            let mut corrected = zeros(symbols)?;
+            if !code::repair(&received, unreadable, card_words, &mut corrected)? {
                 return Err(Error::NotPossible);
             }
             // Damage beyond the code's bound can end in another codeword; the container's BIP39
             // checksum still catches most of those.
             let container =
-                Phrase::of_numbers(&corrected[..words]).map_err(|_| Error::NotPossible)?;
-            let mut record = Secret::zeroed(RECORD_BYTES * symbols);
+                Phrase::of_numbers(&corrected[..words]).map_err(|error| match error {
+                    crate::Error::OutOfMemory => Error::OutOfMemory,
+                    _ => Error::NotPossible,
+                })?;
+            let mut record =
+                protect::zeroed(RECORD_BYTES * symbols).map_err(|_| Error::OutOfMemory)?;
             let (slots, _) = record.as_mut_bytes().as_chunks_mut::<RECORD_BYTES>();
             for (position, slot) in slots.iter_mut().enumerate() {
                 let read = if unreadable.contains(&position) {
@@ -234,18 +233,19 @@ impl fmt::Debug for Change {
 
 /// `len` zeros in pages of their own, locked, out of core dumps and out of child processes where the
 /// system allows, for word numbers and what is computed from them, wiped when they are dropped.
+/// Errors: [`Error::OutOfMemory`].
 #[expect(
     clippy::expect_used,
     reason = "the values pushed are as many as the room"
 )]
-fn zeros<T: Zeroize + Default>(len: usize) -> SecretVec<T> {
-    let mut values = SecretVec::with_capacity(len);
+fn zeros<T: Zeroize + Default>(len: usize) -> Result<SecretVec<T>, Error> {
+    let mut values = SecretVec::try_with_capacity(len).map_err(|_| Error::OutOfMemory)?;
     for _ in 0..len {
         values
             .push(T::default())
             .expect("a vector of room for len values takes len values");
     }
-    values
+    Ok(values)
 }
 
 /// Why a card or a repair was refused.
@@ -264,6 +264,9 @@ pub enum Error {
     },
     /// No repair within the code's bound gives a container that passes its BIP39 checksum.
     NotPossible,
+    /// The system gave no pages for the words, or, in strict work, none protected as that work
+    /// requires.
+    OutOfMemory,
 }
 
 impl fmt::Display for Error {
@@ -276,6 +279,7 @@ impl fmt::Display for Error {
                 write!(f, "{words} words is not the length of a card")
             }
             Self::NotPossible => f.write_str("the card cannot repair the container phrase"),
+            Self::OutOfMemory => f.write_str("not enough memory for the operation"),
         }
     }
 }

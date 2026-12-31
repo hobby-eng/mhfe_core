@@ -55,7 +55,7 @@ impl Recovery {
     /// when others match, and 24 stated words add the 24-word reading after the short ones.
     /// Errors: [`Error::InvalidWordCount`] and [`Error::LengthNotAdmitted`] for `stated_words`
     /// against the container, [`Error::VerifierMismatch`] for a short length stated when nothing
-    /// matches: no reading.
+    /// matches: no reading; [`Error::OutOfMemory`].
     pub fn readings(&self, stated_words: Option<usize>) -> Result<Vec<Reading>, Error> {
         stack::cleared(|| {
             admit(self.container_words, stated_words)?;
@@ -203,7 +203,7 @@ mod tests {
 
     /// A short original's state: its own length matches.
     fn short_state() -> Vec<u8> {
-        packing::pack(&[0x5a; 16]).as_bytes().to_vec()
+        packing::pack(&[0x5a; 16]).unwrap().as_bytes().to_vec()
     }
 
     /// A 24-word original's state: no short length matches.
@@ -338,7 +338,7 @@ mod tests {
                 .collect();
             let recovery = Recovery::new(
                 Suite::SameLength,
-                Phrase::from_entropy(&x).unwrap().entropy(),
+                Phrase::from_entropy(&x).unwrap().entropy().unwrap(),
             );
             assert_eq!(recovery.suite(), Suite::SameLength);
             assert!(recovery.detected_lengths().is_empty());

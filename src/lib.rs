@@ -42,13 +42,15 @@
 //! A host isolates itself while it has one thread, before it reads a secret or makes a native
 //! engine, whose threads inherit the isolation; on Linux it lets every `Secret` try the kernel's
 //! secret memory. It does the creation duties the crate leaves to it: it reads the password twice,
-//! warns about other lengths, checks free memory where the example marks it, and shows the suite:
+//! warns about other lengths, checks free memory, and shows the suite:
 //!
 //! ```no_run
 //! use std::ops::ControlFlow;
 //! use mhfe_core::{protect, Mhfe, Password, Phrase, Suite, WorkFactor};
 //! # fn read_hidden(_prompt: &str) -> protect::Secret { unimplemented!() }
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     // Read before the isolation, which may refuse the files that tell it.
+//!     let free = mhfe_core::secret_protection_core::available_memory();
 //!     let isolation = protect::Isolation::enter(); // before any secret is read
 //!     eprintln!("{isolation:?}");
 //!     // The program's own decision on what it requires; this one stops when other programs could
@@ -64,14 +66,19 @@
 //!         return Err("the two entries differ".into()); // creation step 1
 //!     }
 //!     let password = Password::new(first.as_str().ok_or("not UTF-8")?)?;
-//!     let others = phrase.other_detected_lengths(); // creation step 2
+//!     let others = phrase.other_detected_lengths()?; // creation step 2
 //!     if !others.is_empty() {
 //!         eprintln!("Recovery will also match {others:?} words: note that the phrase has {} \
 //!                    words and keep the note apart from the container.", phrase.words());
 //!     }
 //!     let suite = Suite::TwentyFourWords;
-//!     // The host checks free memory before this ("Resources"): the core only reserves.
-//!     let mut cipher = Mhfe::new(WorkFactor::default())?;
+//!     // The core only reserves: with less memory free, the system could end the program in the
+//!     // middle of a round (the specification's "Resources").
+//!     let work = WorkFactor::default();
+//!     if free.is_some_and(|bytes| bytes < u64::from(work.memory_kib()) * 1024) {
+//!         return Err("too little free memory".into());
+//!     }
+//!     let mut cipher = Mhfe::new(work)?;
 //!     let ControlFlow::Continue(container) = cipher.encrypt(&phrase, &password, suite,
 //!         &mut |_, _| ControlFlow::Continue(()), &mut |_| ControlFlow::Continue(()))?
 //!     else {
@@ -116,4 +123,9 @@ pub use error::Error;
 pub use password::Password;
 pub use phrase::Phrase;
 pub use recovery::{Reading, Recovery};
+/// The protection crate itself, in exactly the version this crate uses, so that a program needs no
+/// dependency of its own on it, which would have to name the same source: the options of the
+/// isolation, strict work, a worker process, hidden terminal input, free memory and the rest.
+/// A new version of it that breaks code comes only with a version of this crate that may.
+pub use secret_protection_core;
 pub use suite::{Suite, WorkFactor};

@@ -38,8 +38,9 @@ not depend on this code: any program that follows the specification opens the sa
 > **Experimental.** The construction has not been reviewed by independent cryptographers.
 
 The [documentation index](https://github.com/hobby-eng/mhfe_core/blob/main/docs/README.md) lists
-the documents of the repository; the [API documentation](https://docs.rs/mhfe-core) is the guide
-most readers need first.
+the documents of the repository; the
+[API reference](https://github.com/hobby-eng/mhfe_core/blob/main/docs/API.md) is the guide most readers
+need first. [docs.rs](https://docs.rs/mhfe-core) has it for the versions on crates.io.
 
 ## Contents
 
@@ -74,12 +75,13 @@ computation starts.
 
 ```toml
 [dependencies]
-mhfe-core = "0.5"
+mhfe-core = { git = "https://github.com/hobby-eng/mhfe_core", tag = "v0.6.0" }
 ```
 
-The line above names the latest release; the changelog lists what the repository has added since.
+Version 0.6 comes from its signed tag on GitHub until the two crates it is built on are on crates.io,
+where `mhfe-core = "0.5"` is the latest version. The changelog lists what each version changed.
 
-A container of a phrase, and the phrase back, in short (the API documentation's example adds the
+A container of a phrase, and the phrase back, in short (the API reference's example adds the
 duties a program has, such as isolating itself and asking for the password twice):
 
 ```rust
@@ -120,7 +122,7 @@ but no runner tests them yet.
 
 The crate is a library: your program asks for the phrase and the password, shows the result and
 warns the person where the specification asks for it. The example in the
-[documentation](https://docs.rs/mhfe-core) shows all of that.
+[API reference](https://github.com/hobby-eng/mhfe_core/blob/main/docs/API.md) shows all of that.
 
 In a debug build Argon2id takes about 16 times as long. Setting `opt-level = 3` for `argon2` in
 `[profile.dev.package]` brings that down to about 4 times.
@@ -143,8 +145,8 @@ and the package check run in CI. The full-cost vectors take hours:
 `fuzz/` read what a person gives the crate, from a phrase to a container with its card; the release
 workflow runs each for 90 seconds before it packages a version.
 
-The last coverage measurement, of commit `e481a73` on 2026-11-30, ran 107 checks on Linux x86-64
-and covered **96.97%** of the measured source lines (2,403 of 2,478).
+The last coverage measurement, of the code of 0.6.0 on 2026-12-31, ran 110 checks on Linux x86-64
+and covered **96.54%** of the measured source lines (2,202 of 2,281).
 [Coverage report](https://github.com/hobby-eng/mhfe_core/blob/main/docs/COVERAGE.md)
 
 ## Audits

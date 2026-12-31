@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroize;
 
 use crate::packing::{STATE_BYTES, STATE_WORDS};
-use crate::protect::Secret;
+use crate::protect::{self, Secret};
 use crate::{Error, Phrase, stack};
 
 /// The domain tag, which keeps the check apart from every other hash of the seed.
@@ -54,7 +54,7 @@ impl Seed {
     /// of this system can be (`isize::MAX` bytes, 2 GiB in WebAssembly), counted before anything is
     /// written; [`Error::OutOfMemory`] where the system gives no memory for the `Secret` of its
     /// length or, when combining marks need reordering, for a second one as long, both asked for
-    /// before anything is written.
+    /// before anything is written, or for that of the seed.
     ///
     /// A passphrase with a code point that an earlier Unicode left unassigned, and that BIP39
     /// software then kept unchanged, may normalize otherwise under Unicode 18.0.0 (U+209D now
@@ -69,7 +69,7 @@ impl Seed {
                 });
             }
             let normalized = normalized.write().map_err(|_| Error::OutOfMemory)?;
-            Ok(Self::of(phrase, &normalized))
+            Self::of(phrase, &normalized)
         })
     }
 
@@ -94,21 +94,22 @@ impl Seed {
         })
     }
 
-    /// The seed of `phrase` with `normalized`, the passphrase in NFKD.
+    /// The seed of `phrase` with `normalized`, the passphrase in NFKD. Errors:
+    /// [`Error::OutOfMemory`].
     #[expect(
         clippy::expect_used,
         reason = "the NFKD of text, which Nfkd writes, is UTF-8"
     )]
-    fn of(phrase: &Phrase, normalized: &Secret) -> Self {
+    fn of(phrase: &Phrase, normalized: &Secret) -> Result<Self, Error> {
         let passphrase = normalized.as_str().expect("the NFKD of text is UTF-8");
+        let mut bytes = protect::zeroed(SEED_BYTES)?;
         let mut seed = phrase.mnemonic().to_seed_normalized(passphrase);
-        let mut bytes = Secret::zeroed(SEED_BYTES);
         bytes.as_mut_bytes().copy_from_slice(&seed);
         seed.zeroize();
-        Self {
+        Ok(Self {
             bytes,
             twenty_four_words: phrase.words() == STATE_WORDS,
-        }
+        })
     }
 }
 

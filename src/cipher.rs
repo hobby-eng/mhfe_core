@@ -63,10 +63,13 @@ impl<E: Argon2Engine> Mhfe<E> {
     /// `Break` from either stops there and comes back as the result, which is otherwise
     /// `Continue` with the container, after the check passed. After `Break` the container shown to
     /// `on_unchecked` stays unchecked: a host gives it out, and its repair card, only after
-    /// `Continue`.
+    /// `Continue`. The same holds after an error, which can come once the container was shown:
+    /// [`Error::CreationCheckFailed`] says that it did not pass the check, any other that the check
+    /// did not end.
     ///
     /// Errors: [`Error::SameLengthNeedsShortPhrase`] before any Argon2id work, those of the engine,
-    /// [`Error::FixedPoint`], [`Error::CreationCheckFailed`].
+    /// [`Error::FixedPoint`], [`Error::CreationCheckFailed`], and [`Error::OutOfMemory`] where the
+    /// system gives no pages for a secret.
     pub fn encrypt(
         &mut self,
         original: &Phrase,
@@ -80,9 +83,9 @@ impl<E: Argon2Engine> Mhfe<E> {
             if suite == Suite::SameLength && words == STATE_WORDS {
                 return Err(Error::SameLengthNeedsShortPhrase);
             }
-            let entropy = original.entropy();
+            let entropy = original.entropy()?;
             let x = match suite {
-                Suite::TwentyFourWords => packing::pack(entropy.as_bytes()),
+                Suite::TwentyFourWords => packing::pack(entropy.as_bytes())?,
                 // Suite 4 encrypts the entropy itself: there is no room for a verifier.
                 Suite::SameLength => entropy,
             };
@@ -99,13 +102,14 @@ impl<E: Argon2Engine> Mhfe<E> {
             }
             // Step 6 starts from the words, decoded again, which checks their encoding as well as
             // the rounds.
-            let decoded = Phrase::read_text(container.as_str())
-                .ok()
-                .filter(|decoded| decoded.words() == container.words())
-                .ok_or(Error::CreationCheckFailed)?;
+            let decoded = match Phrase::read_text(container.as_str()) {
+                Ok(decoded) if decoded.words() == container.words() => decoded,
+                Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
+                _ => return Err(Error::CreationCheckFailed),
+            };
             let ControlFlow::Continue(back) = self
                 .permutation(password, suite, words)
-                .inverse(decoded.entropy().as_bytes(), &mut |round| {
+                .inverse(decoded.entropy()?.as_bytes(), &mut |round| {
                     on_round(ROUNDS + round, 2 * ROUNDS)
                 })?
             else {
@@ -128,7 +132,8 @@ impl<E: Argon2Engine> Mhfe<E> {
     ///
     /// Errors, before any Argon2id work: [`Error::SuiteNotAdmitted`], then those of
     /// [`Recovery::readings`] for `stated_words`, [`Error::InvalidWordCount`] and
-    /// [`Error::LengthNotAdmitted`]; then those of the engine.
+    /// [`Error::LengthNotAdmitted`]; then those of the engine, and [`Error::OutOfMemory`] where the
+    /// system gives no pages for a secret.
     #[expect(
         clippy::expect_used,
         reason = "every word count of a phrase selects a suite"
@@ -152,7 +157,7 @@ impl<E: Argon2Engine> Mhfe<E> {
             recovery::admit(words, stated_words)?;
             let x = self
                 .permutation(password, selected, words)
-                .inverse(container.entropy().as_bytes(), &mut |round| {
+                .inverse(container.entropy()?.as_bytes(), &mut |round| {
                     on_round(round, ROUNDS)
                 })?;
             Ok(x.map_continue(|x| Recovery::new(selected, x)))
